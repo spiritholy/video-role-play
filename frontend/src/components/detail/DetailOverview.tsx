@@ -76,7 +76,7 @@ export function DetailOverview({
       onMouseLeave={() => setHoverTime(null)}
     >
       <p className="detail-overview-title">
-        全片总览（点击或 ← → 键选中时段；悬停显示固定 8 秒放大镜）
+        全片总览（点击或 ← → 键选中时段，空格试听、Delete 删除；悬停显示固定 8 秒放大镜）
       </p>
       {timeline.speakers.map((sp) => {
         const color = speakerColor(timeline.speakers, sp.label);

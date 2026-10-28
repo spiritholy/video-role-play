@@ -1,10 +1,11 @@
 // 校正详情弹窗：顶部全片总览（含 8 秒放大镜），底部是选中时段的操作面板。
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { orderedSegmentsOf } from "../../lib/segments";
 import { speakerColor } from "../../lib/speakers";
 import { DetailOverview } from "./DetailOverview";
 import { ReassignDialog } from "./ReassignDialog";
 import { SplitPanel } from "./SplitPanel";
+import type { PanelShortcuts } from "./SplitPanel";
 import type {
   Playing,
   SplitResult,
@@ -57,6 +58,7 @@ export function DetailModal({
   const [draftDirty, setDraftDirty] = useState(false);
   const [reassigning, setReassigning] = useState<TimelineSegment | null>(null);
   const [saving, setSaving] = useState(false);
+  const shortcutRef = useRef<PanelShortcuts | null>(null);
 
   // 全片所有时段按时间排序，供 ← / → 键切换选中。
   const orderedSegments = useMemo(() => orderedSegmentsOf(timeline), [timeline]);
@@ -135,9 +137,7 @@ export function DetailModal({
         confirmClose();
         return;
       }
-      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-      if (selected === null) return;
-      // 焦点在输入框/下拉等可编辑控件时，箭头键留给控件本身。
+      // 焦点在输入框/下拉等可编辑控件时，快捷键留给控件本身。
       const target = event.target as HTMLElement | null;
       if (
         target &&
@@ -147,6 +147,16 @@ export function DetailModal({
       ) {
         return;
       }
+      if (event.key === " " || event.key === "Delete") {
+        // 改派对话框打开或长按重复时不响应；动作由 SplitPanel 注册，复用按钮的守卫与确认弹窗。
+        if (selected === null || reassigning !== null || event.repeat) return;
+        event.preventDefault();
+        if (event.key === " ") shortcutRef.current?.play();
+        else shortcutRef.current?.deleteSegment();
+        return;
+      }
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      if (selected === null) return;
       event.preventDefault();
       const currentIndex = orderedSegments.findIndex(
         (item) =>
@@ -158,7 +168,7 @@ export function DetailModal({
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [confirmClose, handleSelect, orderedSegments, selected]);
+  }, [confirmClose, handleSelect, orderedSegments, selected, reassigning]);
 
   return (
     <div
@@ -219,6 +229,7 @@ export function DetailModal({
             onSplit={onSplit}
             onSaved={handleSaved}
             onDirtyChange={setDraftDirty}
+            shortcutRef={shortcutRef}
           />
         )}
         {reassigning && (

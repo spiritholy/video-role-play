@@ -1,5 +1,6 @@
 // 选中时段操作面板：试听、整段改派、新建槽位、删除时段与保存切分。
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import type { MutableRefObject } from "react";
 import { fmtTime } from "../../lib/format";
 import { shownName } from "../../lib/speakers";
 import {
@@ -17,6 +18,12 @@ import type {
   Timeline,
   TimelineSegment,
 } from "../../types";
+
+// 校正窗口快捷键动作：由 DetailModal 的 keydown 监听触发，与按钮走同一路径。
+export interface PanelShortcuts {
+  play: () => void;
+  deleteSegment: () => void;
+}
 
 export interface SplitPanelProps {
   taskId: string;
@@ -39,6 +46,7 @@ export interface SplitPanelProps {
   ) => Promise<{ ok: boolean; detail: string | null; timeline?: Timeline }>;
   onSaved: (timeline: Timeline) => void;
   onDirtyChange: (dirty: boolean) => void;
+  shortcutRef: MutableRefObject<PanelShortcuts | null>;
 }
 
 export function SplitPanel({
@@ -57,6 +65,7 @@ export function SplitPanel({
   onSplit,
   onSaved,
   onDirtyChange,
+  shortcutRef,
 }: SplitPanelProps) {
   const draft = useSplitDraft({
     segment,
@@ -156,6 +165,21 @@ export function SplitPanel({
     // 删除成功后保持弹窗打开：选中时段由 DetailModal 依新时间轴自动切换。
   }
 
+  function playWholeSegment() {
+    onPlay({ start, end });
+  }
+
+  // 无依赖数组：每次渲染重新注册，保证闭包里 start/end/dirty/saving 最新。
+  useEffect(() => {
+    shortcutRef.current = {
+      play: playWholeSegment,
+      deleteSegment: () => void confirmDelete(),
+    };
+    return () => {
+      shortcutRef.current = null;
+    };
+  });
+
   return (
     <div className="operation-panel">
       <div className="operation-panel-head">
@@ -167,10 +191,10 @@ export function SplitPanel({
         {playingThis && <span className="operation-panel-playing">试听中</span>}
       </div>
       <p className="operation-panel-hint">
-        点击拉宽时间轴添加切分间隔线，拖动微调位置，悬停间隔线可删除；试听始终播放整个选中时段。
+        点击拉宽时间轴添加切分间隔线，拖动微调位置，悬停间隔线可删除；试听始终播放整个选中时段（空格键），按 Delete 键删除该时段。
       </p>
       <div className="operation-panel-actions">
-        <button type="button" onClick={() => onPlay({ start, end })}>
+        <button type="button" onClick={playWholeSegment}>
           试听整个选中时段
         </button>
         <button
