@@ -2,13 +2,13 @@
 import { useEffect, useState } from "react";
 import type { MutableRefObject } from "react";
 import { fmtTime } from "../../lib/format";
-import { shownName } from "../../lib/speakers";
 import {
   splitPlayBounds,
   toSplitResults,
   validateSplitDraft,
 } from "../../lib/split";
 import { useSplitDraft } from "../../hooks/useSplitDraft";
+import { SpeakerName } from "../timeline/SpeakerName";
 import { SplitIntervalList } from "./SplitIntervalList";
 import { SplitTrack } from "./SplitTrack";
 import type {
@@ -40,6 +40,7 @@ export interface SplitPanelProps {
     segment: TimelineSegment,
   ) => Promise<{ ok: boolean; detail: string | null }>;
   onReassign: () => void;
+  onRename: (label: string, name: string) => Promise<string | null | undefined>;
   onSplit: (
     segment: TimelineSegment,
     results: SplitResult[],
@@ -62,6 +63,7 @@ export function SplitPanel({
   onPlay,
   onDelete,
   onReassign,
+  onRename,
   onSplit,
   onSaved,
   onDirtyChange,
@@ -184,14 +186,20 @@ export function SplitPanel({
     <div className="operation-panel">
       <div className="operation-panel-head">
         <span className="dot" style={{ background: speakerColorValue }} />
-        <strong>{originalSpeakerInfo ? shownName(names, originalSpeakerInfo) : originalSpeaker}</strong>
+        <SpeakerName
+          label={originalSpeaker}
+          name={names[originalSpeaker] ?? originalSpeakerInfo?.name ?? null}
+          auto={Boolean(originalSpeakerInfo?.auto && !names[originalSpeaker])}
+          editable={editable}
+          onRename={onRename}
+        />
         <span className="operation-panel-meta">
           {fmtTime(start)} – {fmtTime(end)}
         </span>
         {playingThis && <span className="operation-panel-playing">试听中</span>}
       </div>
       <p className="operation-panel-hint">
-        点击拉宽时间轴添加切分间隔线，拖动微调位置，悬停间隔线可删除；试听始终播放整个选中时段（空格键），按 Delete 键删除该时段。
+        点击拉宽时间轴添加切分间隔线，拖动微调位置，悬停间隔线可删除；试听始终播放整个选中时段（空格键），按 Delete 键删除该时段；点击说话人名字可改名。
       </p>
       <div className="operation-panel-actions">
         <button type="button" onClick={playWholeSegment}>

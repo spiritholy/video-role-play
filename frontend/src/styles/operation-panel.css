@@ -23,6 +23,11 @@
   flex: none;
 }
 
+.operation-panel-head .speaker-name {
+  font-size: 14px;
+  font-weight: 600;
+}
+
 .operation-panel-meta {
   font-size: 13px;
   color: #86909c;

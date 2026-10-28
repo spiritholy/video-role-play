@@ -169,6 +169,7 @@ export function SpeakerTimeline({
           onPlay={onPlay}
           onDelete={onDelete}
           onReassign={onReassign}
+          onRename={onRename}
           onSplit={onSplit}
           initial={detail}
           onClose={() => setDetail(null)}

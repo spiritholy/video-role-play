@@ -76,21 +76,16 @@ export function magnifierPosition(
   };
 }
 
-// 悬停位置 → 全片时间：以轨道列（时段实际绘制区域）宽度为基准，避免左侧名称
-// 列造成偏差；越界夹取到轨道两端。
+// 悬停位置 → 全片时间：以悬停轨道自身宽度为基准（调用方保证轨道存在且
+// 宽度 > 0）；越界夹取到轨道两端。
 export function magnifierTimeFromClientX(
   clientX: number,
-  containerRect: { left: number; width: number },
-  trackRect: { left: number; width: number } | null,
+  trackRect: { left: number; width: number },
   duration: number,
 ): number {
-  let timePct = (clientX - containerRect.left) / containerRect.width;
-  if (trackRect && trackRect.width > 0) {
-    const trackX = Math.min(
-      Math.max(clientX - trackRect.left, 0),
-      trackRect.width,
-    );
-    timePct = trackX / trackRect.width;
-  }
-  return Math.min(duration, Math.max(0, timePct) * duration);
+  const trackX = Math.min(
+    Math.max(clientX - trackRect.left, 0),
+    trackRect.width,
+  );
+  return (trackX / trackRect.width) * duration;
 }

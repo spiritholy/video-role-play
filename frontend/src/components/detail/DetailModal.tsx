@@ -29,6 +29,7 @@ export interface DetailModalProps {
     segment: TimelineSegment,
   ) => Promise<{ ok: boolean; detail: string | null }>;
   onReassign: (segment: TimelineSegment, target: string) => Promise<boolean>;
+  onRename: (label: string, name: string) => Promise<string | null | undefined>;
   onSplit: (
     segment: TimelineSegment,
     results: SplitResult[],
@@ -47,6 +48,7 @@ export function DetailModal({
   onPlay,
   onDelete,
   onReassign,
+  onRename,
   onSplit,
   initial,
   onClose,
@@ -133,11 +135,8 @@ export function DetailModal({
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        confirmClose();
-        return;
-      }
-      // 焦点在输入框/下拉等可编辑控件时，快捷键留给控件本身。
+      // 焦点在输入框/下拉等可编辑控件时，快捷键（含 Esc）留给控件本身：
+      // 行内改名中按 Esc 只退出编辑，焦点回到页面后再按才关弹窗。
       const target = event.target as HTMLElement | null;
       if (
         target &&
@@ -145,6 +144,10 @@ export function DetailModal({
           target.tagName === "TEXTAREA" ||
           target.tagName === "SELECT")
       ) {
+        return;
+      }
+      if (event.key === "Escape") {
+        confirmClose();
         return;
       }
       if (event.key === " " || event.key === "Delete") {
@@ -200,10 +203,12 @@ export function DetailModal({
           names={names}
           duration={duration}
           playing={playing}
+          editable={editable}
           selectedKey={
             selected ? `${selected.speaker}:${selected.segment.index}` : null
           }
           onSelect={handleSelect}
+          onRename={onRename}
         />
         {selected === null ? (
           <div className="operation-panel">
@@ -226,6 +231,7 @@ export function DetailModal({
             onPlay={(seg) => onPlay(taskId, selected.speaker, seg)}
             onDelete={onDelete}
             onReassign={() => setReassigning(selected.segment)}
+            onRename={onRename}
             onSplit={onSplit}
             onSaved={handleSaved}
             onDirtyChange={setDraftDirty}

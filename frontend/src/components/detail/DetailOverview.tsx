@@ -1,13 +1,14 @@
 // 详情弹窗顶部的全片总览：所有说话人时间对齐的轨道 + 悬停跟随的放大镜。
-import { useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useState, type MouseEvent as ReactMouseEvent } from "react";
 import { fmtTime } from "../../lib/format";
 import {
   magnifierPosition,
   magnifierTimeFromClientX,
   magnifierWindow,
 } from "../../lib/magnifier";
-import { shownName, speakerColor } from "../../lib/speakers";
+import { speakerColor } from "../../lib/speakers";
 import { SegmentTrack } from "../timeline/SegmentTrack";
+import { SpeakerName } from "../timeline/SpeakerName";
 import { TimelineMagnifier } from "./TimelineMagnifier";
 import type { Playing, Timeline, TimelineSegment } from "../../types";
 
@@ -17,8 +18,10 @@ export interface DetailOverviewProps {
   names: Record<string, string>;
   duration: number;
   playing: Playing | null;
+  editable: boolean;
   selectedKey: string | null;
   onSelect: (speakerLabel: string, seg: TimelineSegment) => void;
+  onRename: (label: string, name: string) => Promise<string | null | undefined>;
 }
 
 export function DetailOverview({
@@ -27,13 +30,14 @@ export function DetailOverview({
   names,
   duration,
   playing,
+  editable,
   selectedKey,
   onSelect,
+  onRename,
 }: DetailOverviewProps) {
   const [hoverTime, setHoverTime] = useState<number | null>(null);
   const [hoverClientX, setHoverClientX] = useState(0);
   const [hoverClientY, setHoverClientY] = useState(0);
-  const overviewRef = useRef<HTMLDivElement | null>(null);
 
   // 固定 8 秒放大镜窗口：以悬停时间为中心，靠近片头/片尾时整体平移保持 8 秒。
   const { windowStart, windowEnd, windowSeconds, centerPct } = magnifierWindow(
@@ -41,24 +45,22 @@ export function DetailOverview({
     hoverTime,
   );
 
+  // 放大镜只在时段轨道区域内触发：悬停名字列、标题或时间轴不显示；时间按
+  // 悬停行自己的轨道换算（各行名字列宽度不同，轨道左边缘并不一致）。
   function handleOverviewMove(event: ReactMouseEvent<HTMLDivElement>) {
     if (duration <= 0) return;
-    const el = overviewRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    if (rect.width <= 0) return;
+    const trackEl =
+      event.target instanceof Element
+        ? event.target.closest<HTMLElement>(".overview-track")
+        : null;
+    const rect = trackEl?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) {
+      setHoverTime(null);
+      return;
+    }
     setHoverClientX(event.clientX);
     setHoverClientY(event.clientY);
-    // 时间映射以轨道列（时段实际绘制区域）宽度为基准，避免左侧名称列造成偏差。
-    const trackEl = el.querySelector<HTMLElement>(".overview-track");
-    setHoverTime(
-      magnifierTimeFromClientX(
-        event.clientX,
-        rect,
-        trackEl ? trackEl.getBoundingClientRect() : null,
-        duration,
-      ),
-    );
+    setHoverTime(magnifierTimeFromClientX(event.clientX, rect, duration));
   }
 
   const magnifier = magnifierPosition(
@@ -71,12 +73,11 @@ export function DetailOverview({
   return (
     <div
       className="detail-overview"
-      ref={overviewRef}
       onMouseMove={handleOverviewMove}
       onMouseLeave={() => setHoverTime(null)}
     >
       <p className="detail-overview-title">
-        全片总览（点击或 ← → 键选中时段，空格试听、Delete 删除；悬停显示固定 8 秒放大镜）
+        全片总览（点击或 ← → 键选中时段，空格试听、Delete 删除，点击名字可改名；悬停显示固定 8 秒放大镜）
       </p>
       {timeline.speakers.map((sp) => {
         const color = speakerColor(timeline.speakers, sp.label);
@@ -84,7 +85,13 @@ export function DetailOverview({
           <div key={sp.label} className="overview-row">
             <span className="overview-chip">
               <span className="dot" style={{ background: color }} />
-              {shownName(names, sp)}
+              <SpeakerName
+                label={sp.label}
+                name={names[sp.label] ?? sp.name ?? null}
+                auto={Boolean(sp.auto && !names[sp.label])}
+                editable={editable}
+                onRename={onRename}
+              />
               <span className="overview-chip-time">{fmtTime(sp.speech_time)}</span>
             </span>
             <SegmentTrack

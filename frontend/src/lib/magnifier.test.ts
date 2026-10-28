@@ -98,22 +98,16 @@ describe("magnifierPosition", () => {
 });
 
 describe("magnifierTimeFromClientX", () => {
-  const container = { left: 0, width: 1000 };
   const track = { left: 200, width: 800 };
 
-  it("以轨道列宽度为基准换算时间", () => {
-    expect(magnifierTimeFromClientX(600, container, track, 100)).toBeCloseTo(50, 6);
-    expect(magnifierTimeFromClientX(200, container, track, 100)).toBe(0);
-    expect(magnifierTimeFromClientX(1000, container, track, 100)).toBe(100);
+  it("以轨道自身宽度为基准换算时间", () => {
+    expect(magnifierTimeFromClientX(600, track, 100)).toBeCloseTo(50, 6);
+    expect(magnifierTimeFromClientX(200, track, 100)).toBe(0);
+    expect(magnifierTimeFromClientX(1000, track, 100)).toBe(100);
   });
 
   it("越界夹取到时长两端", () => {
-    expect(magnifierTimeFromClientX(-500, container, track, 100)).toBe(0);
-    expect(magnifierTimeFromClientX(5000, container, track, 100)).toBe(100);
-  });
-
-  it("找不到轨道列时退回整块宽度", () => {
-    expect(magnifierTimeFromClientX(250, container, null, 100)).toBe(25);
-    expect(magnifierTimeFromClientX(250, container, { left: 0, width: 0 }, 100)).toBe(25);
+    expect(magnifierTimeFromClientX(-500, track, 100)).toBe(0);
+    expect(magnifierTimeFromClientX(5000, track, 100)).toBe(100);
   });
 });

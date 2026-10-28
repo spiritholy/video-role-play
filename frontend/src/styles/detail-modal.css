@@ -81,6 +81,11 @@ button.detail-modal-close {
   flex: none;
 }
 
+.overview-chip .speaker-name {
+  font-size: 12px;
+  max-width: 130px;
+}
+
 .overview-chip-time {
   color: #86909c;
   font-size: 11px;
