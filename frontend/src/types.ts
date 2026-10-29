@@ -35,7 +35,8 @@ export interface TimelineSegment {
 }
 
 export interface CorrectionStatus {
-  state: "none" | "active" | "invalidated";
+  // needs_migration：校正快照来自 0.1 秒时间网格之前，需先运行迁移脚本。
+  state: "none" | "active" | "invalidated" | "needs_migration";
   revision: number;
   message: string | null;
   editable: boolean;
@@ -167,6 +168,8 @@ export interface WorkspaceItem {
   openable: boolean;
   resumable: boolean;
   busy: boolean;
+  // 分离产物或校正快照尚未对齐 0.1 秒时间网格：界面提示需要运行迁移。
+  needs_migration: boolean;
 }
 
 export interface WorkspaceList {

@@ -46,6 +46,17 @@
   color: #c96f00;
 }
 
+.workspace-tag.tag-warning {
+  background: #fdecea;
+  color: #b3261e;
+}
+
+.workspace-migration-hint {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #b3261e;
+}
+
 button.delete {
   margin-left: auto;
   color: #c62f2f;

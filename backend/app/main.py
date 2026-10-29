@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import corrections, voiceprints, workspace
+from . import corrections, migration, voiceprints, workspace
 from .inference import Inference, SpeakerSegment
 from .manager import (
     TaskManager,
@@ -202,6 +202,18 @@ def _correction_status(
             "message": "人工校正已作废：说话人分离已重新进行，请放弃作废校正后重新检查",
             "editable": False,
             "locked_reason": "人工校正快照已作废，请先放弃作废校正",
+        }
+    if state == "needs_migration":
+        return {
+            "state": state,
+            "revision": int((snapshot or {}).get("revision") or 0),
+            "message": (
+                "人工校正快照需要迁移：现有校正基于旧的时间精度，"
+                "请运行 scripts/migrate_time_grid.py 对齐 0.1 秒时间网格；"
+                "迁移完成前校正暂不生效"
+            ),
+            "editable": False,
+            "locked_reason": "校正快照需要迁移，请先运行迁移脚本",
         }
     return {
         "state": state,
@@ -413,6 +425,7 @@ def create_app(
                     "openable": workspace.openable(ws, manifest),
                     "resumable": workspace.resumable(manifest),
                     "busy": manager.workspace_busy(str(ws)),
+                    "needs_migration": migration.workspace_needs_migration(ws),
                 }
             )
         total = sum(w["size_bytes"] for w in items)

@@ -3,6 +3,7 @@
 import pytest
 
 from app.corrections import (
+    CORRECTIONS_VERSION,
     apply_reassignment,
     apply_segment_delete,
     apply_segment_split,
@@ -24,7 +25,7 @@ BASE = [
 
 def test_生效时段以完整校正快照优先():
     snapshot = {
-        "version": 1,
+        "version": CORRECTIONS_VERSION,
         "base_fingerprint": diarization_fingerprint(BASE),
         "segments": BASE[:1] + [{"speaker": "SPEAKER_01", "start": 1.3, "end": 1.8}],
     }
@@ -65,7 +66,7 @@ def test_重复改派覆盖且快照版本递增():
 def test_快照状态按基础分离指纹作废():
     fingerprint = diarization_fingerprint(BASE)
     snapshot = {
-        "version": 1,
+        "version": CORRECTIONS_VERSION,
         "base_fingerprint": fingerprint,
         "segments": BASE,
         "revision": 3,
@@ -75,6 +76,25 @@ def test_快照状态按基础分离指纹作废():
     assert snapshot_state(changed, snapshot) == "invalidated"
     assert snapshot_state(BASE, {"segments": BASE}) == "invalidated"
     assert snapshot_state(BASE, None) == "none"
+
+
+def test_版本1快照显式标记需要迁移而不是静默失配():
+    """ADR-0009：迁移前版本 1 快照要能被界面识别为「需要迁移」。"""
+    legacy = {
+        "version": 1,
+        "base_fingerprint": diarization_fingerprint(BASE),
+        "segments": BASE,
+        "revision": 21,
+    }
+    assert snapshot_state(BASE, legacy) == "needs_migration"
+    # 未迁移前校正不参与生效时段，但状态是显式的、可提示的
+    assert effective_segments(BASE, None, legacy) == BASE
+    # 旧版本且指纹已失配：本就是作废校正，迁移不应把它误报成需要迁移
+    stale = {**legacy, "base_fingerprint": "stale"}
+    assert snapshot_state(BASE, stale) == "invalidated"
+    # 结构非法的版本 1 快照仍按作废处理，不误报成需要迁移
+    corrupt = {"version": 1, "segments": [{"speaker": "SPEAKER_00", "start": 1, "end": 0}]}
+    assert snapshot_state(BASE, corrupt) == "invalidated"
 
 
 def test_重叠时段快照仍视为有效():
@@ -87,7 +107,7 @@ def test_重叠时段快照仍视为有效():
         {"speaker": "SPEAKER_00", "start": 2.5, "end": 2.8},
     ]
     snapshot = {
-        "version": 1,
+        "version": CORRECTIONS_VERSION,
         "base_fingerprint": diarization_fingerprint(base),
         "segments": base,
     }
@@ -100,7 +120,7 @@ def test_最短时长零点一秒在生效时段校验中强制():
 
     def snapshot_of(segments, base=BASE):
         return {
-            "version": 1,
+            "version": CORRECTIONS_VERSION,
             "base_fingerprint": diarization_fingerprint(base),
             "segments": segments,
         }
@@ -122,7 +142,7 @@ def test_结构非法时段仍判作废():
         [{"speaker": 123, "start": 0.2, "end": 0.9}],  # 说话人类型非法
     ):
         snapshot = {
-            "version": 1,
+            "version": CORRECTIONS_VERSION,
             "base_fingerprint": diarization_fingerprint(bad),
             "segments": bad,
         }
