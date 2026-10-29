@@ -1,20 +1,19 @@
-// 人工校正 (Manual Correction) 的段级写操作：改派、时段切分、时段删除，
-// 以及放弃全部校正。错误文案按任务键控，供时间轴区块就近展示。
+// 人工校正 (Manual Correction) 的段级写操作：保存校正草稿（经单一替换端点）、
+// 时段删除、时段合并，以及放弃全部校正。错误文案按任务键控，供时间轴区块就近展示。
 import { useCallback, useState } from "react";
 import { errorMessage } from "../api/client";
 import {
   deleteCorrections,
   postSegmentMerge,
-  putSegmentSpeaker,
-  putSegmentSplit,
+  putSegmentReplace,
   removeSegment,
 } from "../api/corrections";
 import { workspaceKey } from "../lib/workspace";
 import type {
+  CorrectionSaveBody,
+  CorrectionSaveOutcome,
   MergeOutcome,
   MutationOutcome,
-  SplitOutcome,
-  SplitResult,
   Task,
   TimelineSegment,
   TimelineUpdate,
@@ -22,16 +21,11 @@ import type {
 
 export interface Corrections {
   correctionError: Record<string, string | null>;
-  reassignSegment: (
+  replaceSegment: (
     task: Task,
     segment: TimelineSegment,
-    target: string,
-  ) => Promise<SplitOutcome>;
-  splitSegment: (
-    task: Task,
-    segment: TimelineSegment,
-    results: SplitResult[],
-  ) => Promise<SplitOutcome>;
+    body: CorrectionSaveBody,
+  ) => Promise<CorrectionSaveOutcome>;
   deleteSegment: (
     task: Task,
     segment: TimelineSegment,
@@ -51,35 +45,15 @@ export function useCorrections(deps: {
     Record<string, string | null>
   >({});
 
-  const reassignSegment = useCallback(
+  const replaceSegment = useCallback(
     async (
       task: Task,
       segment: TimelineSegment,
-      target: string,
-    ): Promise<SplitOutcome> => {
-      const result = await putSegmentSpeaker(task.id, segment.index, target);
+      body: CorrectionSaveBody,
+    ): Promise<CorrectionSaveOutcome> => {
+      const result = await putSegmentReplace(task.id, segment.index, body);
       if (!result.ok) {
-        return { ok: false, detail: errorMessage(result, "改派说话人失败") };
-      }
-      applyTimeline({
-        taskId: task.id,
-        workspaceKey: workspaceKey(task),
-        timeline: result.data,
-      });
-      return { ok: true, detail: null, timeline: result.data };
-    },
-    [applyTimeline],
-  );
-
-  const splitSegment = useCallback(
-    async (
-      task: Task,
-      segment: TimelineSegment,
-      results: SplitResult[],
-    ): Promise<SplitOutcome> => {
-      const result = await putSegmentSplit(task.id, segment.index, results);
-      if (!result.ok) {
-        return { ok: false, detail: errorMessage(result, "保存切分失败") };
+        return { ok: false, detail: errorMessage(result, "保存校正失败") };
       }
       applyTimeline({
         taskId: task.id,
@@ -156,8 +130,7 @@ export function useCorrections(deps: {
 
   return {
     correctionError,
-    reassignSegment,
-    splitSegment,
+    replaceSegment,
     deleteSegment,
     mergeSegment,
     discardCorrections,

@@ -6,11 +6,11 @@ import { DetailOverview } from "./DetailOverview";
 import { SplitPanel } from "./SplitPanel";
 import type { PanelShortcuts } from "./SplitPanel";
 import type {
+  CorrectionSaveBody,
+  CorrectionSaveOutcome,
   MergeOutcome,
   MergedSegment,
   Playing,
-  SplitOutcome,
-  SplitResult,
   Timeline,
   TimelineSegment,
 } from "../../types";
@@ -31,15 +31,11 @@ export interface DetailModalProps {
     segment: TimelineSegment,
   ) => Promise<{ ok: boolean; detail: string | null }>;
   onMerge: (segment: TimelineSegment) => Promise<MergeOutcome>;
-  onReassign: (
+  onReplace: (
     segment: TimelineSegment,
-    target: string,
-  ) => Promise<SplitOutcome>;
+    body: CorrectionSaveBody,
+  ) => Promise<CorrectionSaveOutcome>;
   onRename: (label: string, name: string) => Promise<string | null | undefined>;
-  onSplit: (
-    segment: TimelineSegment,
-    results: SplitResult[],
-  ) => Promise<{ ok: boolean; detail: string | null; timeline?: Timeline }>;
   initial: { speaker: string; segment: TimelineSegment };
   onClose: () => void;
 }
@@ -54,9 +50,8 @@ export function DetailModal({
   onPlay,
   onDelete,
   onMerge,
-  onReassign,
+  onReplace,
   onRename,
-  onSplit,
   initial,
   onClose,
 }: DetailModalProps) {
@@ -103,9 +98,9 @@ export function DetailModal({
     ? speakerColor(timeline.speakers, selectedSpeaker.label)
     : "#7a8699";
 
-  // 切分/改派保存成功后保持弹窗打开：清空草稿标记，并把选中段更新为保存后
-  // 时间轴中的同一段——优先按 index 定位（改派后 index 不变，切分后首子区间
-  // 继承 index），start 兜底（基础分离可能存在同 start 的重叠时段）。
+  // 保存成功后保持弹窗打开：清空草稿标记，并把选中段更新为保存后时间轴中的
+  // 同一段——优先按 index 定位（替换后首个结果区间继承 index），start 兜底
+  // （基础分离可能存在同 start 的重叠时段）。
   // 合并会改变段数、索引前移，旧 index 不再成立，必须按后端回传的合并后
   // 时段（speaker + 新 index + 起止）重新选中。
   function handleSaved(updated: Timeline, merged?: MergedSegment) {
@@ -264,7 +259,7 @@ export function DetailModal({
           </div>
         ) : (
           <SplitPanel
-            key={`${selected.speaker}:${selected.segment.index}`}
+            key={`${selected.speaker}:${selected.segment.index}:${selected.segment.start}:${selected.segment.end}`}
             taskId={taskId}
             segment={selected.segment}
             originalSpeaker={selected.speaker}
@@ -277,9 +272,8 @@ export function DetailModal({
             onPlay={(seg) => onPlay(taskId, selected.speaker, seg)}
             onDelete={onDelete}
             onMerge={onMerge}
-            onReassign={onReassign}
+            onReplace={onReplace}
             onRename={onRename}
-            onSplit={onSplit}
             onSaved={handleSaved}
             onDirtyChange={setDraftDirty}
             shortcutRef={shortcutRef}

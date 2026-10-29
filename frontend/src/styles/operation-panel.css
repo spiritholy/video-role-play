@@ -32,6 +32,40 @@
   font-size: 13px;
   color: #86909c;
   font-family: ui-monospace, "SF Mono", Consolas, monospace;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* 起止时间的行内编辑：未编辑时是可点击的数字，编辑时是数字输入框。 */
+.boundary-time {
+  font: inherit;
+  color: #1d2129;
+  background: transparent;
+  border: 1px dashed #c9cdd4;
+  border-radius: 3px;
+  padding: 0 3px;
+  cursor: text;
+}
+
+.boundary-time:hover:not(:disabled) {
+  border-color: #4f7cff;
+  color: #4f7cff;
+}
+
+.boundary-time:disabled {
+  cursor: default;
+  border-color: transparent;
+  color: #86909c;
+}
+
+.boundary-time-input {
+  font: inherit;
+  width: 5.5em;
+  padding: 0 3px;
+  border: 1px solid #4f7cff;
+  border-radius: 3px;
+  outline: none;
 }
 
 .operation-panel-playing {

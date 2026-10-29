@@ -66,13 +66,8 @@ class EraseIn(BaseModel):
     output_dir: str | None = None
 
 
-class CorrectionIn(BaseModel):
-    # "__new__" 是 API 协议里的新建说话人；后端会顺延生成 SPEAKER_XX。
-    target: str = Field(min_length=1)
-
-
 class SplitResultIn(BaseModel):
-    # 切分结果区间：start/end 是绝对时间；target 是现有说话人标签或
+    # 结果区间：start/end 是绝对时间；target 是现有说话人标签或
     # "__new__"（新建说话人，需配合 slot 槽位标识，同槽位映射同一标签）。
     start: float = Field(ge=0)
     end: float = Field(gt=0)
@@ -80,14 +75,9 @@ class SplitResultIn(BaseModel):
     slot: str | None = None
 
 
-class SegmentSplitIn(BaseModel):
-    # 切分必须至少两个结果区间；整段改说话人只走改派端点（PUT /segments/{i}/speaker）。
-    results: list[SplitResultIn] = Field(min_length=2)
-
-
 class SegmentReplaceIn(BaseModel):
     # 替换时段：新的起止 + 完整结果区间列表。起止缺省时沿用原时段边界，
-    # 因此今天的切分/改派请求形状无需改动即可经同一端点提交。
+    # 因此整段改派与时段切分都是它的特例（ADR-0008）。
     start: float | None = Field(default=None, ge=0)
     end: float | None = Field(default=None, gt=0)
     results: list[SplitResultIn] = Field(min_length=1)
@@ -599,69 +589,10 @@ def create_app(
             ),
         }
 
-
     @app.get("/api/tasks/{task_id}/diarization")
     def get_diarization(task_id: str):
         """说话人时间轴数据：按生效时段分组的说话人（人工校正优先）。"""
         task = _require_task(manager, task_id)
-        return _timeline_payload(task)
-
-    @app.put("/api/tasks/{task_id}/segments/{segment_index}/speaker")
-    def reassign_segment(task_id: str, segment_index: int, body: CorrectionIn):
-        """人工改派一个时段：立即保存完整生效时段快照到工作区。"""
-        task = _require_task(manager, task_id)
-        raw = _load_diarization(task)
-        snapshot, state = _correction_snapshot(task, raw)
-        status = _correction_status(
-            task, snapshot, state, manager.workspace_busy(str(task.workspace_dir))
-        )
-        if not status["editable"]:
-            raise HTTPException(status_code=409, detail=status["locked_reason"])
-        try:
-            updated = corrections.apply_reassignment(
-                raw.get("segments", []),
-                snapshot,
-                segment_index,
-                body.target,
-                _diarization_fingerprint(raw),
-            )
-            corrections.write_corrections(Path(task.workspace_dir), updated)
-        except ValueError as e:
-            raise HTTPException(
-                status_code=_correction_write_status(e), detail=str(e)
-            ) from e
-        return _timeline_payload(task)
-
-    @app.put("/api/tasks/{task_id}/segments/{segment_index}/split")
-    def split_segment(task_id: str, segment_index: int, body: SegmentSplitIn):
-        """人工切分一个生效时段：按连续结果区间一次性替换原时段。
-
-        结果区间必须至少两个、每段至少 0.1 秒、按时间连续且精确覆盖原时段、
-        全部指定说话人、至少一个区间改变归属；整段改说话人只走改派端点
-        （PUT /segments/{i}/speaker）。同槽位新建说话人映射同一标签。校验
-        失败不产生部分保存；成功时原子替换并返回刷新后的时间轴。
-        """
-        task = _require_task(manager, task_id)
-        raw = _load_diarization(task)
-        snapshot, state = _correction_snapshot(task, raw)
-        status = _correction_status(
-            task, snapshot, state, manager.workspace_busy(str(task.workspace_dir))
-        )
-        if not status["editable"]:
-            raise HTTPException(status_code=409, detail=status["locked_reason"])
-        try:
-            updated = corrections.apply_segment_split(
-                raw.get("segments", []),
-                snapshot,
-                segment_index,
-                [r.model_dump() for r in body.results],
-                _diarization_fingerprint(raw),
-            )
-            corrections.write_corrections(Path(task.workspace_dir), updated)
-        except ValueError as e:
-            raise HTTPException(
-                status_code=_correction_write_status(e), detail=str(e)
-            ) from e
         return _timeline_payload(task)
 
     @app.post("/api/tasks/{task_id}/segments/{segment_index}/merge")

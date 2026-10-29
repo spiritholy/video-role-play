@@ -105,7 +105,7 @@ def test_入库使用当前生效时段(tmp_path):
         task = run_to_analysis(client, make_video(tmp_path, "校正.mp4"))
         # 切分把原时段 0.2–0.9 拆成两段：前段保留 SPEAKER_00，后段新建说话人。
         resp = client.put(
-            f"/api/tasks/{task['id']}/segments/0/split",
+            f"/api/tasks/{task['id']}/segments/0",
             json={
                 "results": [
                     {"start": 0.2, "end": 0.5, "target": "SPEAKER_00"},

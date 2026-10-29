@@ -66,11 +66,8 @@ export function TaskTimelineSection({
         onRename={(label, name) => naming.renameSpeaker(task, label, name)}
         onStoreVoiceprint={(label) => naming.storeVoiceprint(task, label)}
         voiceprintBusy={(rowLabel) => naming.isVoiceprintBusy(task, rowLabel)}
-        onReassign={(segment, target) =>
-          corrections.reassignSegment(task, segment, target)
-        }
-        onSplit={(segment, results) =>
-          corrections.splitSegment(task, segment, results)
+        onReplace={(segment, body) =>
+          corrections.replaceSegment(task, segment, body)
         }
         onDiscard={() => corrections.discardCorrections(task)}
         correctionError={correctionError[task.id] ?? null}
