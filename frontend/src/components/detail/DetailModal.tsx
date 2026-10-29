@@ -114,11 +114,11 @@ export function DetailModal({
     }
   }
 
-  // 未保存切分草稿时，关闭弹窗或切换时段都需要用户确认放弃。
+  // 未保存校正草稿时，关闭弹窗或切换时段都需要用户确认放弃。
   function confirmClose() {
     if (
       draftDirty &&
-      !window.confirm("当前时段有未保存的切分草稿，放弃并退出校正详情？")
+      !window.confirm("当前时段有未保存的校正草稿，放弃并退出校正详情？")
     ) {
       return;
     }
@@ -128,7 +128,7 @@ export function DetailModal({
   function handleSelect(speakerLabel: string, seg: TimelineSegment) {
     if (
       draftDirty &&
-      !window.confirm("当前时段有未保存的切分草稿，放弃并切换到另一个时段？")
+      !window.confirm("当前时段有未保存的校正草稿，放弃并切换到另一个时段？")
     ) {
       return;
     }

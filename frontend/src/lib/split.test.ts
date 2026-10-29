@@ -12,7 +12,7 @@ import {
   splitPlayBounds,
   toReassignTarget,
   toSplitResults,
-  validateSplitDraft,
+  validateCorrectionDraft,
 } from "./split";
 
 describe("splitIntervals", () => {
@@ -64,51 +64,51 @@ const iv = (start: number, end: number, i: number): SplitInterval => ({
   end,
 });
 
-describe("validateSplitDraft", () => {
+describe("validateCorrectionDraft", () => {
   const two = [iv(10, 15, 0), iv(15, 20, 1)];
 
   it("单区间改了说话人即放行，且不检查 0.1 秒（整段改派路径）", () => {
-    expect(validateSplitDraft([iv(10, 20, 0)], ["SPEAKER_01"], "SPEAKER_00")).toBeNull();
-    expect(validateSplitDraft([iv(10, 10.05, 0)], ["SPEAKER_01"], "SPEAKER_00")).toBeNull();
-    expect(validateSplitDraft([iv(10, 20, 0)], ["new-slot-1"], "SPEAKER_00")).toBeNull();
+    expect(validateCorrectionDraft([iv(10, 20, 0)], ["SPEAKER_01"], "SPEAKER_00")).toBeNull();
+    expect(validateCorrectionDraft([iv(10, 10.05, 0)], ["SPEAKER_01"], "SPEAKER_00")).toBeNull();
+    expect(validateCorrectionDraft([iv(10, 20, 0)], ["new-slot-1"], "SPEAKER_00")).toBeNull();
   });
 
   it("单区间没有改说话人时给出整段改派提示", () => {
-    expect(validateSplitDraft([iv(10, 20, 0)], ["SPEAKER_00"], "SPEAKER_00")).toBe(
+    expect(validateCorrectionDraft([iv(10, 20, 0)], ["SPEAKER_00"], "SPEAKER_00")).toBe(
       REASSIGN_NEEDS_CHANGE,
     );
   });
 
   it("单区间没有指定说话人时拒绝", () => {
-    expect(validateSplitDraft([iv(10, 20, 0)], [""], "SPEAKER_00")).toBe(
+    expect(validateCorrectionDraft([iv(10, 20, 0)], [""], "SPEAKER_00")).toBe(
       "所有结果区间都必须指定说话人",
     );
   });
 
   it("结果区间窄于 0.1 秒时拒绝", () => {
     expect(
-      validateSplitDraft([iv(10, 10.05, 0), iv(10.05, 20, 1)], ["SPEAKER_01", "SPEAKER_00"], "SPEAKER_00"),
+      validateCorrectionDraft([iv(10, 10.05, 0), iv(10.05, 20, 1)], ["SPEAKER_01", "SPEAKER_00"], "SPEAKER_00"),
     ).toBe("每个结果区间至少 0.1 秒");
   });
 
   it("有区间未指定说话人时拒绝", () => {
-    expect(validateSplitDraft(two, ["SPEAKER_01", ""], "SPEAKER_00")).toBe(
+    expect(validateCorrectionDraft(two, ["SPEAKER_01", ""], "SPEAKER_00")).toBe(
       "所有结果区间都必须指定说话人",
     );
-    expect(validateSplitDraft(two, ["SPEAKER_01"], "SPEAKER_00")).toBe(
+    expect(validateCorrectionDraft(two, ["SPEAKER_01"], "SPEAKER_00")).toBe(
       "所有结果区间都必须指定说话人",
     );
   });
 
   it("全部区间仍指向原说话人时拒绝", () => {
-    expect(validateSplitDraft(two, ["SPEAKER_00", "SPEAKER_00"], "SPEAKER_00")).toBe(
+    expect(validateCorrectionDraft(two, ["SPEAKER_00", "SPEAKER_00"], "SPEAKER_00")).toBe(
       "至少一个结果区间需要改派为非原说话人才能保存",
     );
   });
 
   it("既有切分又有改派时通过", () => {
-    expect(validateSplitDraft(two, ["SPEAKER_00", "SPEAKER_01"], "SPEAKER_00")).toBeNull();
-    expect(validateSplitDraft(two, ["new-slot-1", "SPEAKER_00"], "SPEAKER_00")).toBeNull();
+    expect(validateCorrectionDraft(two, ["SPEAKER_00", "SPEAKER_01"], "SPEAKER_00")).toBeNull();
+    expect(validateCorrectionDraft(two, ["new-slot-1", "SPEAKER_00"], "SPEAKER_00")).toBeNull();
   });
 });
 

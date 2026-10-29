@@ -1,12 +1,12 @@
-// 切分草稿轨道：结果区间色块、可拖拽间隔线（悬停可删）与移动播放条。
+// 校正草稿轨道：结果区间色块、可拖拽间隔线（悬停可删）与移动播放条。
 import { fmtTime } from "../../lib/format";
 import { isNewSlotTarget } from "../../lib/split";
 import { speakerColor } from "../../lib/speakers";
-import type { SplitDraft } from "../../hooks/useSplitDraft";
+import type { CorrectionDraft } from "../../hooks/useCorrectionDraft";
 import type { Timeline } from "../../types";
 
 export interface SplitTrackProps {
-  draft: SplitDraft;
+  draft: CorrectionDraft;
   timeline: Timeline;
   editable: boolean;
   playBounds: { from: number; to: number } | null;
