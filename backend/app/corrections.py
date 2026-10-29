@@ -18,7 +18,9 @@ from pathlib import Path
 from .timegrid import GRID_SECONDS, GRID_TOLERANCE, round_to_grid
 
 _CORRECTIONS = "corrections.json"
-CORRECTIONS_VERSION = 1
+# 快照格式版本。2 = 边界落在 0.1 秒时间网格上；版本 1 快照需要迁移，
+# 读取时显式标记 needs_migration 而不是静默按指纹失配回自动结果。
+CORRECTIONS_VERSION = 2
 _LABEL_NUMBER = re.compile(r"SPEAKER_(\d+)\Z")
 # 时段最小宽度：用于声纹改派定位的容差与浮点比较，避免退化区间。
 MIN_SEGMENT_SECONDS = 1e-6
@@ -63,8 +65,12 @@ def diarization_fingerprint(
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
-def _valid_segments(value) -> list[dict] | None:
-    """读取快照里的完整时段；结构/数值非法时按没有可生效快照处理。"""
+def _segments(value, *, minimum: float) -> list[dict] | None:
+    """读取快照里的完整时段；结构/数值非法时返回 None。
+
+    minimum 为最短时长约束：生效快照须至少一个时间网格刻度；版本 1 旧
+    快照来自网格化之前，允许亚刻度段，交由迁移统一清理。
+    """
     if not isinstance(value, list):
         return None
     result: list[dict] = []
@@ -87,13 +93,23 @@ def _valid_segments(value) -> list[dict] | None:
             return None
         # 最短 0.1 秒是全项目不变量（测试若用 0.3 - 0.2 这类十进制差，
         # 浮点结果略小于一个刻度，故比较带容差）。
-        if end - start + GRID_TOLERANCE < GRID_SECONDS:
+        if end - start + GRID_TOLERANCE < minimum:
             return None
         result.append({"speaker": speaker, "start": start, "end": end})
     # 基础说话人分离（如 pyannote）可能产生相邻/嵌套重叠时段，时间轴与
     # 擦除/声纹路径都按原样消费；快照继承后应立即可用，重叠不整体作废，
     # 这里只校验结构合法性（类型/有限数值/start<end/最短一个刻度/非空说话人）。
     return result
+
+
+def _valid_segments(value) -> list[dict] | None:
+    """生效快照的时段：至少一个时间网格刻度。"""
+    return _segments(value, minimum=GRID_SECONDS)
+
+
+def _legacy_segments(value) -> list[dict] | None:
+    """版本 1 旧快照的时段：网格化之前允许短于一个刻度的段。"""
+    return _segments(value, minimum=0.0)
 
 
 def read_corrections(ws: Path) -> dict | None:
@@ -111,18 +127,28 @@ def read_corrections(ws: Path) -> dict | None:
 def snapshot_state(
     base_segments: list[dict], snapshot: dict | None, base_fingerprint: str | None = None
 ) -> str:
-    """快照相对基础说话人分离的状态：none / active / invalidated。"""
+    """快照相对基础说话人分离的状态。
+
+    返回值：none / active / invalidated / needs_migration。版本 1 快照来自
+    0.1 秒时间网格之前，显式标记为需要迁移，界面据此提示，而不是让校正
+    因指纹失配静默消失。
+    """
     if not isinstance(snapshot, dict):
         return "none"
+    version = snapshot.get("version")
     fingerprint = base_fingerprint or diarization_fingerprint(base_segments)
-    valid = _valid_segments(snapshot.get("segments"))
-    return (
-        "active"
-        if snapshot.get("version") == CORRECTIONS_VERSION
-        and snapshot.get("base_fingerprint") == fingerprint
-        and valid is not None
-        else "invalidated"
-    )
+    matched = snapshot.get("base_fingerprint") == fingerprint
+    if isinstance(version, int) and version < CORRECTIONS_VERSION:
+        # 版本 1 快照来自 0.1 秒时间网格之前，允许亚刻度段；能迁移的前提
+        # 是它仍跟随当前分离结果，否则本就是一份已作废的校正。
+        if _legacy_segments(snapshot.get("segments")) is None:
+            return "invalidated"
+        return "needs_migration" if matched else "invalidated"
+    if _valid_segments(snapshot.get("segments")) is None:
+        return "invalidated"
+    if version != CORRECTIONS_VERSION:
+        return "invalidated"
+    return "active" if matched else "invalidated"
 
 
 def effective_segments(

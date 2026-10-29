@@ -91,17 +91,25 @@ export function SpeakerTimeline({
       </div>
       {samplesHint && <p className="timeline-hint">{samplesHint}</p>}
       {correction.message && <p className="correction-warning">{correction.message}</p>}
-      {correction.locked_reason && correction.state !== "invalidated" && (
-        <p className="correction-warning">{correction.locked_reason}</p>
-      )}
-      {(correction.state === "active" || correction.state === "invalidated") && (
+      {correction.locked_reason &&
+        correction.state !== "invalidated" &&
+        correction.state !== "needs_migration" && (
+          <p className="correction-warning">{correction.locked_reason}</p>
+        )}
+      {(correction.state === "active" ||
+        correction.state === "invalidated" ||
+        correction.state === "needs_migration") && (
         <div className="correction-actions">
           <button
             type="button"
             onClick={() => onDiscard()}
             disabled={correction.state !== "invalidated" && !correction.editable}
           >
-            {correction.state === "invalidated" ? "放弃作废校正" : "放弃全部校正"}
+            {correction.state === "invalidated"
+              ? "放弃作废校正"
+              : correction.state === "needs_migration"
+                ? "放弃未迁移校正"
+                : "放弃全部校正"}
           </button>
         </div>
       )}
