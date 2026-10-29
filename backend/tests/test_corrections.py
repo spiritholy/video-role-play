@@ -95,6 +95,24 @@ def test_重叠时段快照仍视为有效():
     assert effective_segments(base, None, snapshot) == snapshot["segments"]
 
 
+def test_最短时长零点一秒在生效时段校验中强制():
+    """最短 0.1 秒是全项目不变量，快照里出现亚刻度段即整份作废。"""
+
+    def snapshot_of(segments, base=BASE):
+        return {
+            "version": 1,
+            "base_fingerprint": diarization_fingerprint(base),
+            "segments": segments,
+        }
+
+    too_short = BASE + [{"speaker": "SPEAKER_01", "start": 1.9, "end": 1.95}]
+    assert snapshot_state(BASE, snapshot_of(too_short)) == "invalidated"
+
+    # 恰好一个刻度：0.3 - 0.2 的浮点差略小于 0.1，容差内仍应有效
+    exact = [{"speaker": "SPEAKER_00", "start": 0.2, "end": 0.3}]
+    assert snapshot_state(exact, snapshot_of(exact, base=exact)) == "active"
+
+
 def test_结构非法时段仍判作废():
     """放宽重叠后仍保留结构校验：类型/有限数值/start<end/非空说话人。"""
     for bad in (

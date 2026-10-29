@@ -74,7 +74,7 @@ def test_新建说话人可命名试听和擦除但没有样本转写(client, tm
     data = timeline(client, task["id"])
     new_speaker = next(s for s in data["speakers"] if s["label"] == label)
     assert new_speaker["name"] == "新角色"
-    assert new_speaker["segments"] == [{"start": 0.95, "end": 1.25, "index": 1}]
+    assert new_speaker["segments"] == [{"start": 1.0, "end": 1.3, "index": 1}]
     assert label not in transcript_speakers(client, task["id"])
     done = erase_to_completion(client, task["id"], [label])
     assert "新角色" in Path(done["output_path"]).name

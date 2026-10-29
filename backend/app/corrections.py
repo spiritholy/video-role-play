@@ -15,13 +15,15 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .timegrid import GRID_SECONDS, GRID_TOLERANCE
+
 _CORRECTIONS = "corrections.json"
 CORRECTIONS_VERSION = 1
 _LABEL_NUMBER = re.compile(r"SPEAKER_(\d+)\Z")
 # 时段最小宽度：用于声纹改派定位的容差与浮点比较，避免退化区间。
 MIN_SEGMENT_SECONDS = 1e-6
-# 切分结果区间最小宽度（秒）：避免产生难以操作的极碎时段。
-MIN_SPLIT_SECONDS = 0.1
+# 切分结果区间最小宽度（秒）：全项目时间网格的一个刻度。
+MIN_SPLIT_SECONDS = GRID_SECONDS
 # 切分结果区间时间比较容差：拖动/换算产生的浮点误差在此范围内视为连续覆盖。
 _SPLIT_TOLERANCE = 1e-6
 # 新建说话人槽位的 API 协议标记；配合 slot 槽位标识把多个区间映射到同一标签。
@@ -72,12 +74,22 @@ def _valid_segments(value) -> list[dict] | None:
             end = float(item.get("end"))
         except (TypeError, ValueError):
             return None
-        if not isinstance(speaker, str) or not speaker or not math.isfinite(start) or not math.isfinite(end) or start >= end:
+        if (
+            not isinstance(speaker, str)
+            or not speaker
+            or not math.isfinite(start)
+            or not math.isfinite(end)
+            or start >= end
+        ):
+            return None
+        # 最短 0.1 秒是全项目不变量（测试若用 0.3 - 0.2 这类十进制差，
+        # 浮点结果略小于一个刻度，故比较带容差）。
+        if end - start + GRID_TOLERANCE < GRID_SECONDS:
             return None
         result.append({"speaker": speaker, "start": start, "end": end})
     # 基础说话人分离（如 pyannote）可能产生相邻/嵌套重叠时段，时间轴与
     # 擦除/声纹路径都按原样消费；快照继承后应立即可用，重叠不整体作废，
-    # 这里只校验结构合法性（类型/有限数值/start<end/非空说话人）。
+    # 这里只校验结构合法性（类型/有限数值/start<end/最短一个刻度/非空说话人）。
     return result
 
 

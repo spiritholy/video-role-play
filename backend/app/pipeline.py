@@ -23,7 +23,7 @@ from pathlib import Path
 import threading
 from typing import Iterable
 
-from . import corrections, recognition, voiceprints, workspace
+from . import corrections, recognition, timegrid, voiceprints, workspace
 from .inference import DiarizationResult, Inference, SeparationStems, SpeakerSegment
 from .media import TaskCancelled, TaskError, audio_tracks, ffprobe_json, run_ffmpeg
 from .models import STAGE_DEFS, StageStatus, now_iso
@@ -403,10 +403,15 @@ def _stage_diarize(
     except Exception as e:
         raise TaskError(f"说话人分离失败: {e}") from e
 
-    if not diarization.segments:
+    # 0.1 秒网格是生效时段的前置条件：舍入与微段清理同时作用于返回的
+    # 内存结果与写出的产物，保证新跑（用内存）与续跑（读产物）不分叉。
+    cleaned = timegrid.round_and_cleanup(diarization.segments)
+    if not cleaned:
         raise TaskError(
-            "未检测到任何说话人：所选音轨可能没有人声，请确认选择了正确的音轨"
+            "未检测到至少 0.1 秒的说话人时段：所选音轨可能没有人声，"
+            "请确认选择了正确的音轨"
         )
+    diarization = DiarizationResult(segments=cleaned)
 
     speakers = sorted({s.speaker for s in diarization.segments})
     data = {
@@ -660,13 +665,16 @@ def _requested_speaker_count(manifest: dict) -> int | None:
 
 
 def _load_diarization(ws: Path) -> DiarizationResult:
-    """把工作区里的说话人时段产物读回结构化结果（复用/续跑用）。"""
-    return DiarizationResult(
-        segments=tuple(
-            SpeakerSegment(str(s["speaker"]), float(s["start"]), float(s["end"]))
-            for s in _read_diarization_segments(ws)
-        )
+    """把工作区里的说话人时段产物读回结构化结果（复用/续跑用）。
+
+    产物已是网格化结果，这里再跑一次同一纯函数：新跑（内存）与续跑
+    （文件）因此共用一套舍入/清理规则，函数对网格化输入幂等。
+    """
+    loaded = tuple(
+        SpeakerSegment(str(s["speaker"]), float(s["start"]), float(s["end"]))
+        for s in _read_diarization_segments(ws)
     )
+    return DiarizationResult(segments=timegrid.round_and_cleanup(loaded))
 
 
 def union_intervals(intervals: Iterable[tuple[float, float]]) -> list[tuple[float, float]]:
@@ -688,7 +696,8 @@ def build_mix_filter(intervals: list[tuple[float, float]]) -> str:
     不受单参数长度限制。
     """
     if intervals:
-        cond = "+".join(f"between(t,{s:.3f},{e:.3f})" for s, e in intervals)
+        # 时间网格为 0.1 秒，掩码按同精度写出（最多移动 50 毫秒）。
+        cond = "+".join(f"between(t,{s:.1f},{e:.1f})" for s, e in intervals)
         head = f"[0:a]volume=volume=0:enable='{cond}'[masked];"
         inputs = "[masked][1:a]"
     else:
