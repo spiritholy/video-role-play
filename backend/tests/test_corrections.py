@@ -4,10 +4,8 @@ import pytest
 
 from app.corrections import (
     CORRECTIONS_VERSION,
-    apply_reassignment,
     apply_segment_delete,
     apply_segment_replace,
-    apply_segment_split,
     diarization_fingerprint,
     effective_segments,
     next_speaker_label,
@@ -36,8 +34,11 @@ def test_生效时段以完整校正快照优先():
     assert effective_segments(BASE, recognition, {}) == BASE[1:]  # 无效快照回自动分析
 
 
-def test_改派现有说话人保持原始区间并返回新快照():
-    snapshot = apply_reassignment(BASE, None, 0, "SPEAKER_01")
+def test_替换端点整段改派保持原始区间并返回新快照():
+    """旧改派端点的等价行为：单结果区间、起止缺省即整段改派。"""
+    snapshot = apply_segment_replace(
+        BASE, None, 0, [{"start": 0.2, "end": 0.9, "target": "SPEAKER_01"}]
+    )
     assert snapshot["segments"][0] == {"speaker": "SPEAKER_01", "start": 0.2, "end": 0.9}
     assert snapshot["segments"][1:] == BASE[1:]
     assert snapshot["revision"] == 1
@@ -46,22 +47,34 @@ def test_改派现有说话人保持原始区间并返回新快照():
     assert BASE[0]["speaker"] == "SPEAKER_00"
 
 
-def test_改派新建说话人顺延编号():
+def test_替换端点整段改派新建说话人顺延编号():
     label = next_speaker_label(BASE)
     assert label == "SPEAKER_02"
-    snapshot = apply_reassignment(BASE, None, 2, "__new__")
+    snapshot = apply_segment_replace(
+        BASE,
+        None,
+        2,
+        [{"start": 1.3, "end": 1.8, "target": "__new__", "slot": "新角色"}],
+    )
     assert snapshot["segments"][2]["speaker"] == "SPEAKER_02"
     # 新编号从全部已知标签里顺延，不与历史新建标签冲突
     assert next_speaker_label(snapshot["segments"]) == "SPEAKER_03"
 
 
-def test_重复改派覆盖且快照版本递增():
-    first = apply_reassignment(BASE, None, 0, "SPEAKER_01")
-    second = apply_reassignment(BASE, first, 0, "SPEAKER_00")
+def test_重复保存覆盖且快照版本递增():
+    first = apply_segment_replace(
+        BASE, None, 0, [{"start": 0.2, "end": 0.9, "target": "SPEAKER_01"}]
+    )
+    second = apply_segment_replace(
+        BASE, first, 0, [{"start": 0.2, "end": 0.9, "target": "SPEAKER_00"}]
+    )
     assert second["revision"] == 2
     assert second["segments"] == BASE
-    with pytest.raises(ValueError):
-        apply_reassignment(BASE, second, 0, "SPEAKER_00")  # 目标与当前相同
+    # 目标与当前相同：没有任何归属/边界变化，拒绝保存
+    with pytest.raises(ValueError, match="需改变归属，或外边界需发生变化"):
+        apply_segment_replace(
+            BASE, second, 0, [{"start": 0.2, "end": 0.9, "target": "SPEAKER_00"}]
+        )
 
 
 def test_快照状态按基础分离指纹作废():
@@ -158,26 +171,6 @@ def test_删除会留下结构非法时段时拒绝生成快照():
     ]
     with pytest.raises(ValueError, match="无法生成有效校正快照"):
         apply_segment_delete(base, None, 0, diarization_fingerprint(base))
-
-
-def test_切分至少需要两个结果区间():
-    with pytest.raises(ValueError, match="至少需要两个结果区间"):
-        apply_segment_split(
-            BASE, None, 0,
-            [{"start": 0.2, "end": 0.9, "target": "SPEAKER_01"}],
-        )
-
-
-def test_切分每个结果区间无条件至少零点一秒():
-    # 两区间中一段不足 0.1 秒：不再因"整段改说话人"豁免
-    with pytest.raises(ValueError, match="每个结果区间至少 0.1 秒"):
-        apply_segment_split(
-            BASE, None, 0,
-            [
-                {"start": 0.2, "end": 0.25, "target": "SPEAKER_00"},
-                {"start": 0.25, "end": 0.9, "target": "SPEAKER_01"},
-            ],
-        )
 
 
 def test_声纹改派建议按时段并入并允许命名目标():

@@ -79,11 +79,11 @@ def test_删除后再切分另一时段_仍按新生效索引工作(client, tmp_
     task = run_to_analysis(client, video)
     assert delete_segment(client, task["id"], 1).status_code == 200
     resp = client.put(
-        f"/api/tasks/{task['id']}/segments/0/split",
+        f"/api/tasks/{task['id']}/segments/0",
         json={
             "results": [
-                {"start": 0.2, "end": 0.55, "target": "SPEAKER_00"},
-                {"start": 0.55, "end": 0.9, "target": "__new__", "slot": "另一人"},
+                {"start": 0.2, "end": 0.5, "target": "SPEAKER_00"},
+                {"start": 0.5, "end": 0.9, "target": "__new__", "slot": "另一人"},
             ]
         },
     )
@@ -92,7 +92,7 @@ def test_删除后再切分另一时段_仍按新生效索引工作(client, tmp_
     assert body["correction"]["revision"] == 2
     # 删除后再切分仍按新生效索引工作：原 SPEAKER_01 已不存在，顺延标签回收
     assert segment_by_index(body, 1)[0]["label"] == "SPEAKER_01"
-    assert segment_by_index(body, 1)[1] == {"start": 0.55, "end": 0.9, "index": 1}
+    assert segment_by_index(body, 1)[1] == {"start": 0.5, "end": 0.9, "index": 1}
     assert segment_by_index(body, 2)[0]["label"] == "SPEAKER_00"
     assert segment_by_index(body, 2)[1] == {"start": 1.3, "end": 1.8, "index": 2}
 

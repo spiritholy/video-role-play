@@ -9,10 +9,10 @@ import { SegmentTrack } from "./SegmentTrack";
 import { SpeakerName } from "./SpeakerName";
 import { SpeakerSamples } from "./SpeakerSamples";
 import type {
+  CorrectionSaveBody,
+  CorrectionSaveOutcome,
   MergeOutcome,
   Playing,
-  SplitOutcome,
-  SplitResult,
   Timeline,
   TimelineSegment,
   TranscriptSample,
@@ -38,14 +38,10 @@ export interface SpeakerTimelineProps {
   onRename: (label: string, name: string) => Promise<string | null | undefined>;
   onStoreVoiceprint: (label: string) => Promise<void>;
   voiceprintBusy: (label: string) => boolean;
-  onReassign: (
+  onReplace: (
     segment: TimelineSegment,
-    target: string,
-  ) => Promise<SplitOutcome>;
-  onSplit: (
-    segment: TimelineSegment,
-    results: SplitResult[],
-  ) => Promise<{ ok: boolean; detail: string | null; timeline?: Timeline }>;
+    body: CorrectionSaveBody,
+  ) => Promise<CorrectionSaveOutcome>;
   onDiscard: () => Promise<void>;
   correctionError: string | null;
 }
@@ -64,8 +60,7 @@ export function SpeakerTimeline({
   onRename,
   onStoreVoiceprint,
   voiceprintBusy,
-  onReassign,
-  onSplit,
+  onReplace,
   onDiscard,
   correctionError,
 }: SpeakerTimelineProps) {
@@ -184,9 +179,8 @@ export function SpeakerTimeline({
           onPlay={onPlay}
           onDelete={onDelete}
           onMerge={onMerge}
-          onReassign={onReassign}
+          onReplace={onReplace}
           onRename={onRename}
-          onSplit={onSplit}
           initial={detail}
           onClose={() => setDetail(null)}
         />

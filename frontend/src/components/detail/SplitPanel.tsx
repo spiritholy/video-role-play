@@ -1,22 +1,28 @@
-// 选中时段操作面板：试听、新建槽位、删除时段，保存动作按区间数路由——
-// 单区间（没有间隔线）改选说话人后保存=整段改派，多区间保存=时段切分。
+// 选中时段操作面板：试听、起止行内编辑、新建槽位、删除/合并时段。
+// 起止变更与间隔线共存于同一份校正草稿，保存经单一替换端点一次原子提交。
 import { useEffect, useState } from "react";
 import type { MutableRefObject } from "react";
+import {
+  boundaryConsequence,
+  clampBoundary,
+  type BoundarySide,
+} from "../../lib/boundary";
 import { fmtSeconds } from "../../lib/format";
 import { computeMergeChain } from "../../lib/merge";
 import { orderedSegmentsOf } from "../../lib/segments";
-import { planSplitSave, splitPlayBounds } from "../../lib/split";
+import { planCorrectionSave, splitPlayBounds } from "../../lib/split";
 import { useCorrectionDraft } from "../../hooks/useCorrectionDraft";
 import { SpeakerName } from "../timeline/SpeakerName";
+import { BoundaryTimeEditor } from "./BoundaryTimeEditor";
 import { SplitIntervalList } from "./SplitIntervalList";
 import { SplitTrack } from "./SplitTrack";
 import type {
+  CorrectionSaveBody,
+  CorrectionSaveOutcome,
   MergeOutcome,
   MergedSegment,
   Playing,
   SplitInterval,
-  SplitOutcome,
-  SplitResult,
   Timeline,
   TimelineSegment,
 } from "../../types";
@@ -43,15 +49,11 @@ export interface SplitPanelProps {
     segment: TimelineSegment,
   ) => Promise<{ ok: boolean; detail: string | null }>;
   onMerge: (segment: TimelineSegment) => Promise<MergeOutcome>;
-  onReassign: (
+  onReplace: (
     segment: TimelineSegment,
-    target: string,
-  ) => Promise<SplitOutcome>;
+    body: CorrectionSaveBody,
+  ) => Promise<CorrectionSaveOutcome>;
   onRename: (label: string, name: string) => Promise<string | null | undefined>;
-  onSplit: (
-    segment: TimelineSegment,
-    results: SplitResult[],
-  ) => Promise<{ ok: boolean; detail: string | null; timeline?: Timeline }>;
   onSaved: (timeline: Timeline, merged?: MergedSegment) => void;
   onDirtyChange: (dirty: boolean) => void;
   shortcutRef: MutableRefObject<PanelShortcuts | null>;
@@ -70,9 +72,8 @@ export function SplitPanel({
   onPlay,
   onDelete,
   onMerge,
-  onReassign,
+  onReplace,
   onRename,
-  onSplit,
   onSaved,
   onDirtyChange,
   shortcutRef,
@@ -86,20 +87,46 @@ export function SplitPanel({
   const {
     start,
     end,
+    markers,
     slots,
     targets,
     intervals,
     dirty,
     error,
     setError,
+    setBoundary,
     discardDraft,
     addSlot,
   } = draft;
   const [saving, setSaving] = useState(false);
+  // 编辑中的边界值：只在编辑态展示联动后果，不做任何写入。
+  const [preview, setPreview] = useState<{
+    side: BoundarySide;
+    value: number;
+  } | null>(null);
 
   const originalSpeakerInfo = timeline.speakers.find(
     (sp) => sp.label === originalSpeaker,
   );
+
+  // 联动后果一律以「已保存的原边界」为基准：草稿里的中间值从未落盘，
+  // 以它作基准会让文案与实际保存结果对不上。
+  const orderedItems = orderedSegmentsOf(timeline);
+  function consequence(side: BoundarySide, value: number) {
+    return boundaryConsequence({
+      side,
+      value,
+      start: segment.start,
+      end: segment.end,
+      duration: timeline.duration,
+      items: orderedItems,
+      names,
+    });
+  }
+  const previewConsequence =
+    preview === null ? null : consequence(preview.side, preview.value);
+  const clampValueFor = (side: BoundarySide) => (value: number) =>
+    clampBoundary(side, value, { start, end, markers });
 
   const playingThis =
     playing !== null &&
@@ -135,22 +162,33 @@ export function SplitPanel({
       : null;
 
   async function save() {
-    const plan = planSplitSave(intervals, targets, originalSpeaker);
+    const plan = planCorrectionSave({
+      start,
+      end,
+      originalStart: segment.start,
+      originalEnd: segment.end,
+      intervals,
+      targets,
+      originalSpeaker,
+    });
     if (!plan.ok) {
       setError(plan.error);
       return;
     }
+    // 相邻段会被压到不足 0.1 秒：前端提前拒绝并给出与后端一致的原因。
+    const blocked = [
+      consequence("start", start),
+      consequence("end", end),
+    ].find((item) => item.rejected);
+    if (blocked) {
+      setError(blocked.message);
+      return;
+    }
     setSaving(true);
-    const outcome =
-      plan.action.kind === "reassign"
-        ? await onReassign(segment, plan.action.target)
-        : await onSplit(segment, plan.action.results);
+    const outcome = await onReplace(segment, plan.body);
     setSaving(false);
     if (!outcome.ok) {
-      setError(
-        outcome.detail ??
-          (plan.action.kind === "reassign" ? "保存改派失败" : "保存切分失败"),
-      );
+      setError(outcome.detail ?? "保存校正失败");
       return;
     }
     if (outcome.timeline) {
@@ -241,12 +279,40 @@ export function SplitPanel({
           onRename={onRename}
         />
         <span className="operation-panel-meta">
-          {fmtSeconds(start)}s – {fmtSeconds(end)}s
+          <BoundaryTimeEditor
+            side="start"
+            value={start}
+            editable={editable}
+            clampValue={clampValueFor("start")}
+            onPreview={(value) =>
+              setPreview(value === null ? null : { side: "start", value })
+            }
+            onCommit={(value) => setBoundary("start", value)}
+          />
+          s –{" "}
+          <BoundaryTimeEditor
+            side="end"
+            value={end}
+            editable={editable}
+            clampValue={clampValueFor("end")}
+            onPreview={(value) =>
+              setPreview(value === null ? null : { side: "end", value })
+            }
+            onCommit={(value) => setBoundary("end", value)}
+          />
+          s
         </span>
         {playingThis && <span className="operation-panel-playing">试听中</span>}
       </div>
+      {previewConsequence?.message && (
+        <p
+          className={`operation-panel-hint${previewConsequence.rejected ? " error-text" : ""}`}
+        >
+          {previewConsequence.message}
+        </p>
+      )}
       <p className="operation-panel-hint">
-        点击拉宽时间轴添加切分间隔线，拖动微调位置，悬停间隔线可删除；未添加间隔线时，在下方改选说话人即为整段改派；试听始终播放整个选中时段（空格键），按 Delete 键删除该时段，按 M 键合并同说话人连续碎段；点击说话人名字可改名。
+        点击起止时间可改数字（步进 0.1 秒，Enter 提交，Esc 或点别处取消）；点击拉宽时间轴添加切分间隔线，拖动微调位置，悬停间隔线可删除；起止与间隔线同在一份草稿，按「保存」一次提交；试听始终播放整个选中时段（空格键），按 Delete 键删除该时段，按 M 键合并同说话人连续碎段；点击说话人名字可改名。
       </p>
       <div className="operation-panel-actions">
         <button type="button" onClick={playWholeSegment}>
@@ -262,7 +328,7 @@ export function SplitPanel({
             !editable
               ? "任务运行中或校正已锁定"
               : dirty
-                ? "有未保存的草稿（切分或改派），请先放弃草稿"
+                ? "有未保存的校正草稿（起止、间隔线或归属），请先放弃草稿"
                 : "向两侧收拢同说话人连续碎段，碎段之间的短间隙一并纳入（M 键）"
           }
           onClick={() => void confirmMerge()}
@@ -277,7 +343,7 @@ export function SplitPanel({
             !editable
               ? "任务运行中或校正已锁定"
               : dirty
-                ? "有未保存的草稿（切分或改派），请先放弃草稿"
+                ? "有未保存的校正草稿（起止、间隔线或归属），请先放弃草稿"
                 : "删除该时段：区间不再归属任何说话人"
           }
           onClick={() => void confirmDelete()}
@@ -317,8 +383,9 @@ export function SplitPanel({
           className="primary"
           onClick={() => void save()}
           disabled={saving || !editable}
+          title={!editable ? "任务运行中或校正已锁定" : "保存当前校正草稿（起止、间隔线与归属一次提交）"}
         >
-          {saving ? "保存中…" : intervals.length === 1 ? "保存改派" : "保存切分"}
+          {saving ? "保存中…" : "保存"}
         </button>
       </div>
     </div>

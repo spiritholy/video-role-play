@@ -1,12 +1,14 @@
-// 时段切分 (Segment Split) 的区间推导与新建说话人槽位协议。
+// 校正草稿 (Correction Draft) 的区间推导、新建说话人槽位协议与统一保存计划。
+// 起止变更与间隔线共存于同一份草稿，保存时经单一替换端点原子提交（ADR-0008）。
+import { fmtSeconds } from "./format";
 import type {
+  CorrectionSaveBody,
   Playing,
   SplitInterval,
   SplitResult,
-  SplitSavePlan,
 } from "../types";
 
-// 切分结果区间最小宽度（秒），与后端校验保持一致。
+// 结果区间最小宽度（秒），与后端校验保持一致，也是全项目时间网格刻度。
 export const MIN_SPLIT_SECONDS = 0.1;
 export const SPLIT_EPS = 1e-9;
 
@@ -28,35 +30,53 @@ export function isNewSlotTarget(target: string | undefined): boolean {
   return Boolean(target && target.startsWith(NEW_SLOT_PREFIX));
 }
 
-// 保存前的完整校验：区间数决定写操作——1 个（没有间隔线）=整段改派，
-// ≥2 个=时段切分；0.1 秒宽度约束只作用于切分路径（改派不拆时段）。
-export const REASSIGN_NEEDS_CHANGE =
-  "整段改派需要选择与当前说话人不同的说话人";
+export const NO_CHANGES = "没有需要保存的变更";
 
-export function validateCorrectionDraft(
-  intervals: SplitInterval[],
-  targets: string[],
-  originalSpeaker: string,
-): string | null {
+export type CorrectionSavePlan =
+  | { ok: true; body: CorrectionSaveBody }
+  | { ok: false; error: string };
+
+// 保存前的完整校验：归属全不变但起止变化同样可保存；三者全同则拒绝，
+// 前端不发起请求并给出提示。
+export function planCorrectionSave({
+  start,
+  end,
+  originalStart,
+  originalEnd,
+  intervals,
+  targets,
+  originalSpeaker,
+}: {
+  start: number;
+  end: number;
+  originalStart: number;
+  originalEnd: number;
+  intervals: SplitInterval[];
+  targets: string[];
+  originalSpeaker: string;
+}): CorrectionSavePlan {
   if (intervals.length === 0) {
-    return "没有可保存的结果区间";
+    return { ok: false, error: "没有可保存的结果区间" };
   }
-  if (intervals.length > 1) {
-    for (const iv of intervals) {
-      if (iv.end - iv.start < MIN_SPLIT_SECONDS - SPLIT_EPS) {
-        return "每个结果区间至少 0.1 秒";
-      }
+  for (const iv of intervals) {
+    if (iv.end - iv.start < MIN_SPLIT_SECONDS - SPLIT_EPS) {
+      return { ok: false, error: "每个结果区间至少 0.1 秒" };
     }
   }
   for (let i = 0; i < intervals.length; i++) {
-    if (!targets[i]) return "所有结果区间都必须指定说话人";
+    if (!targets[i]) return { ok: false, error: "所有结果区间都必须指定说话人" };
   }
-  if (intervals.every((_, i) => targets[i] === originalSpeaker)) {
-    return intervals.length === 1
-      ? REASSIGN_NEEDS_CHANGE
-      : "至少一个结果区间需要改派为非原说话人才能保存";
+  const boundaryChanged =
+    fmtSeconds(start) !== fmtSeconds(originalStart) ||
+    fmtSeconds(end) !== fmtSeconds(originalEnd);
+  const ownershipChanged = targets.some((target) => target !== originalSpeaker);
+  if (!boundaryChanged && !ownershipChanged) {
+    return { ok: false, error: NO_CHANGES };
   }
-  return null;
+  return {
+    ok: true,
+    body: { start, end, results: toSplitResults(intervals, targets) },
+  };
 }
 
 // 组装保存协议：草稿内的新建槽位映射为 __new__ + slot，同一槽位的多个区间
@@ -72,27 +92,6 @@ export function toSplitResults(
     }
     return { start: iv.start, end: iv.end, target };
   });
-}
-
-// 单区间草稿的目标说话人 → 改派协议 target：草稿槽位映射为 __new__
-// （后端顺延出 SPEAKER_XX），现有说话人标签原样透传。
-export function toReassignTarget(targets: string[]): string {
-  const target = targets[0];
-  return isNewSlotTarget(target) ? NEW_SLOT_TOKEN : target;
-}
-
-// 校验并决定保存走哪条写路径；API 层保持两个单一职责端点不合并。
-export function planSplitSave(
-  intervals: SplitInterval[],
-  targets: string[],
-  originalSpeaker: string,
-): SplitSavePlan {
-  const error = validateCorrectionDraft(intervals, targets, originalSpeaker);
-  if (error) return { ok: false, error };
-  if (intervals.length === 1) {
-    return { ok: true, action: { kind: "reassign", target: toReassignTarget(targets) } };
-  }
-  return { ok: true, action: { kind: "split", results: toSplitResults(intervals, targets) } };
 }
 
 // 切分面板的移动播放条范围：整段试听覆盖原时段，区间试听只在对应区间内移动。

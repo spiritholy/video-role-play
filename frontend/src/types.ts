@@ -82,15 +82,15 @@ export interface Transcripts {
 
 export type TranscriptsOrError = Transcripts | "error";
 
-/* ---------- 人工校正 (Manual Correction)：时段切分 ---------- */
+/* ---------- 人工校正 (Manual Correction)：校正草稿 ---------- */
 export interface SplitInterval {
   key: string;
   start: number;
   end: number;
 }
 
-// 保存切分时的结果区间协议：target 为现有说话人标签；"__new__" 表示新建
-// 说话人，slot 是草稿内的槽位标识（同一槽位后端映射为同一个 SPEAKER_XX）。
+// 结果区间协议：target 为现有说话人标签；"__new__" 表示新建说话人，
+// slot 是草稿内的槽位标识（同一槽位后端映射为同一个 SPEAKER_XX）。
 export interface SplitResult {
   start: number;
   end: number;
@@ -98,15 +98,12 @@ export interface SplitResult {
   slot?: string;
 }
 
-// 切分面板保存的路由：结果区间只有 1 个 = 整段改派（走改派端点），
-// 2 个及以上 = 时段切分（走切分端点）。
-export type SplitSaveAction =
-  | { kind: "reassign"; target: string }
-  | { kind: "split"; results: SplitResult[] };
-
-export type SplitSavePlan =
-  | { ok: true; action: SplitSaveAction }
-  | { ok: false; error: string };
+// 保存校正草稿的请求体：草稿起止 + 完整结果区间列表，一次原子替换。
+export interface CorrectionSaveBody {
+  start: number;
+  end: number;
+  results: SplitResult[];
+}
 
 /* ---------- 声纹库 (Voiceprint Library) 与声纹校验 (Voiceprint Check) ---------- */
 export interface VoiceprintSuggestion {
@@ -196,8 +193,8 @@ export interface Playing {
 // 删除时段 / 放弃校正等只关心成败与错误文案的操作。
 export type MutationOutcome = { ok: boolean; detail: string | null };
 
-// 保存切分 / 整段改派：成功时带回最新时间轴，供弹窗把选中段更新到保存后的时段。
-export type SplitOutcome = MutationOutcome & { timeline?: Timeline };
+// 保存校正草稿：成功时带回最新时间轴，供弹窗把选中段更新到保存后的时段。
+export type CorrectionSaveOutcome = MutationOutcome & { timeline?: Timeline };
 
 // 时段合并后时段的定位信息：段数变化会让索引前移，前端不能沿用旧索引。
 export interface MergedSegment {
@@ -218,19 +215,14 @@ export type MergeOutcome = MutationOutcome & {
 
 /* ---------- hooks 暴露给组件的回调束（签名 = 拆分前 App 内对应函数） ---------- */
 
-// 人工校正的三项段级写操作：改派、切分、时段删除，加上放弃全部校正。
-// 界面上改派与切分共用切分面板的保存动作（单区间=改派，多区间=切分）。
+// 人工校正的段级写操作：保存草稿（起止调整 + 间隔线 + 归属）、时段删除、
+// 时段合并，加上放弃全部校正。
 export interface CorrectionActions {
-  reassignSegment(
+  replaceSegment(
     task: Task,
     segment: TimelineSegment,
-    target: string,
-  ): Promise<SplitOutcome>;
-  splitSegment(
-    task: Task,
-    segment: TimelineSegment,
-    results: SplitResult[],
-  ): Promise<SplitOutcome>;
+    body: CorrectionSaveBody,
+  ): Promise<CorrectionSaveOutcome>;
   deleteSegment(task: Task, segment: TimelineSegment): Promise<MutationOutcome>;
   mergeSegment(
     task: Task,

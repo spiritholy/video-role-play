@@ -1,4 +1,4 @@
-// 校正草稿状态机：间隔线、结果区间分配、草稿内新建槽位与指针拖拽。
+// 校正草稿状态机：起止变更、间隔线、结果区间分配、草稿内新建槽位与指针拖拽。
 import {
   useEffect,
   useLayoutEffect,
@@ -7,6 +7,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { boundaryChanged, clampBoundary, type BoundarySide } from "../lib/boundary";
 import {
   MIN_SPLIT_SECONDS,
   SPLIT_EPS,
@@ -26,8 +27,9 @@ export function useCorrectionDraft({
   editable: boolean;
   onDirtyChange: (dirty: boolean) => void;
 }) {
-  const start = segment.start;
-  const end = segment.end;
+  // 草稿起止：与间隔线共存于同一份草稿，保存时一次原子提交。
+  const [start, setStart] = useState(segment.start);
+  const [end, setEnd] = useState(segment.end);
   const [markers, setMarkers] = useState<number[]>([]);
   // 与结果区间一一对应的目标数组：现有说话人标签，或草稿新建槽位 id。
   const [targets, setTargets] = useState<string[]>([originalSpeaker]);
@@ -42,6 +44,8 @@ export function useCorrectionDraft({
 
   const intervals = splitIntervals(start, end, markers);
   const dirty =
+    boundaryChanged(segment.start, start) ||
+    boundaryChanged(segment.end, end) ||
     markers.length > 0 ||
     slots.length > 0 ||
     targets.some((t) => t !== originalSpeaker);
@@ -111,10 +115,22 @@ export function useCorrectionDraft({
   }
 
   function discardDraft() {
+    setStart(segment.start);
+    setEnd(segment.end);
     setMarkers([]);
     setTargets([originalSpeaker]);
     setSlots([]);
     setNextSlot(1);
+    setError(null);
+  }
+
+  // 边界调整落在草稿上：夹取到合法位置（不越过最内侧间隔线、不产生
+  // end < start 的结果区间），并吸附到 0.1 秒网格。
+  function setBoundary(side: BoundarySide, value: number) {
+    if (!editable) return;
+    const clamped = clampBoundary(side, value, { start, end, markers });
+    if (side === "start") setStart(clamped);
+    else setEnd(clamped);
     setError(null);
   }
 
@@ -218,6 +234,7 @@ export function useCorrectionDraft({
     deleteMarker,
     discardDraft,
     addSlot,
+    setBoundary,
     markerBounds,
     onMarkerPointerDown,
     onMarkerPointerMove,

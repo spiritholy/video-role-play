@@ -30,9 +30,29 @@ def segment_by_index(data, index):
 
 
 def reassign(client, task_id, index, target):
+    """整段改派 = 单结果区间、起止沿用原边界的替换请求。"""
+    _, segment = segment_by_index(timeline(client, task_id), index)
     return client.put(
-        f"/api/tasks/{task_id}/segments/{index}/speaker",
-        json={"target": target},
+        f"/api/tasks/{task_id}/segments/{index}",
+        json={
+            "start": segment["start"],
+            "end": segment["end"],
+            "results": [
+                {
+                    "start": segment["start"],
+                    "end": segment["end"],
+                    "target": target,
+                    **({"slot": "new"} if target == "__new__" else {}),
+                }
+            ],
+        },
+    )
+
+
+def split(client, task_id, index, results):
+    return client.put(
+        f"/api/tasks/{task_id}/segments/{index}",
+        json={"results": results},
     )
 
 
@@ -127,14 +147,14 @@ def test_工作区任务运行中校正写操作锁定(tmp_path):
         resp = reassign(client, task["id"], 0, "SPEAKER_01")
         assert resp.status_code == 409, resp.text
         assert "排队中或运行中" in resp.json()["detail"]
-        split_resp = client.put(
-            f"/api/tasks/{task['id']}/segments/0/split",
-            json={
-                "results": [
-                    {"start": 0.2, "end": 0.5, "target": "SPEAKER_00"},
-                    {"start": 0.5, "end": 0.9, "target": "SPEAKER_01"},
-                ]
-            },
+        split_resp = split(
+            client,
+            task["id"],
+            0,
+            [
+                {"start": 0.2, "end": 0.5, "target": "SPEAKER_00"},
+                {"start": 0.5, "end": 0.9, "target": "SPEAKER_01"},
+            ],
         )
         assert split_resp.status_code == 409, split_resp.text
         assert "排队中或运行中" in split_resp.json()["detail"]
@@ -160,7 +180,7 @@ def test_校正变化后同目标重擦不复用旧混音(client, tmp_path):
     assert Path(second["output_path"]).is_file()
 
 
-def test_边界移动API不可用_改派切分与放弃校正不回归(client, tmp_path):
+def test_旧写端点已移除_替换端点承接改派与切分(client, tmp_path):
     video = make_video(tmp_path)
     task = run_to_analysis(client, video)
 
@@ -171,20 +191,36 @@ def test_边界移动API不可用_改派切分与放弃校正不回归(client, t
     )
     assert gone.status_code in (404, 405), gone.text
 
-    # 改派仍正常。
+    # 旧的改派与切分端点已删除（contract 步）：直接调用返回 404。
+    for path, payload in (
+        ("segments/0/speaker", {"target": "SPEAKER_01"}),
+        (
+            "segments/0/split",
+            {
+                "results": [
+                    {"start": 0.2, "end": 0.5, "target": "SPEAKER_00"},
+                    {"start": 0.5, "end": 0.9, "target": "SPEAKER_01"},
+                ]
+            },
+        ),
+    ):
+        removed = client.put(f"/api/tasks/{task['id']}/{path}", json=payload)
+        assert removed.status_code in (404, 405), removed.text
+
+    # 改派仍正常（单区间替换）。
     resp = reassign(client, task["id"], 0, "SPEAKER_01")
     assert resp.status_code == 200, resp.text
     assert segment_by_index(resp.json(), 0)[0]["label"] == "SPEAKER_01"
 
     # 切分仍正常：把时段 0 拆成两段，第二段改派给 SPEAKER_01。
-    split_resp = client.put(
-        f"/api/tasks/{task['id']}/segments/0/split",
-        json={
-            "results": [
-                {"start": 0.2, "end": 0.5, "target": "SPEAKER_00"},
-                {"start": 0.5, "end": 0.9, "target": "SPEAKER_01"},
-            ]
-        },
+    split_resp = split(
+        client,
+        task["id"],
+        0,
+        [
+            {"start": 0.2, "end": 0.5, "target": "SPEAKER_00"},
+            {"start": 0.5, "end": 0.9, "target": "SPEAKER_01"},
+        ],
     )
     assert split_resp.status_code == 200, split_resp.text
     body = split_resp.json()
