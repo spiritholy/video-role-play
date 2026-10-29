@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { dirName, fileName, fmtTime, stageSummary, trackLabel } from "./format";
+import {
+  dirName,
+  fileName,
+  fmtSeconds,
+  fmtTime,
+  stageSummary,
+  trackLabel,
+} from "./format";
 import type { ProbeTrack, Stage, Task } from "../types";
 
 const stage = (id: string, name: string, status: Stage["status"]): Stage => ({
@@ -50,6 +57,15 @@ describe("fmtTime", () => {
 
   it("保留现状：秒部分四舍五入到 60 时不进位到下一分", () => {
     expect(fmtTime(119.6)).toBe("1:60");
+  });
+});
+
+describe("fmtSeconds", () => {
+  it("始终以纯秒、一位小数显示，不切换为分:秒", () => {
+    expect(fmtSeconds(0)).toBe("0.0");
+    expect(fmtSeconds(3.14)).toBe("3.1");
+    expect(fmtSeconds(75.3)).toBe("75.3");
+    expect(fmtSeconds(125.4)).toBe("125.4");
   });
 });
 

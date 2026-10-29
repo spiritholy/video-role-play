@@ -2,7 +2,7 @@
 // 单区间（没有间隔线）改选说话人后保存=整段改派，多区间保存=时段切分。
 import { useEffect, useState } from "react";
 import type { MutableRefObject } from "react";
-import { fmtTime } from "../../lib/format";
+import { fmtSeconds } from "../../lib/format";
 import { planSplitSave, splitPlayBounds } from "../../lib/split";
 import { useCorrectionDraft } from "../../hooks/useCorrectionDraft";
 import { SpeakerName } from "../timeline/SpeakerName";
@@ -200,7 +200,7 @@ export function SplitPanel({
           onRename={onRename}
         />
         <span className="operation-panel-meta">
-          {fmtTime(start)} – {fmtTime(end)}
+          {fmtSeconds(start)}s – {fmtSeconds(end)}s
         </span>
         {playingThis && <span className="operation-panel-playing">试听中</span>}
       </div>

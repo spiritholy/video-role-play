@@ -5,9 +5,11 @@
 """
 
 import json
+import math
 import threading
 from pathlib import Path
 
+from app.inference import SpeakerSegment
 from app.media import TaskError
 from conftest import (
     CannedDiarizer,
@@ -75,7 +77,52 @@ def test_时间轴端点返回按说话人分组的时段(client, tmp_path):
         {"start": 0.2, "end": 0.9, "index": 0},
         {"start": 1.3, "end": 1.8, "index": 2},
     ]
-    assert data["speakers"][1]["segments"] == [{"start": 0.95, "end": 1.25, "index": 1}]
+    assert data["speakers"][1]["segments"] == [{"start": 1.0, "end": 1.3, "index": 1}]
+
+
+def test_时间轴边界对齐零点一秒网格且清理退化微段(tmp_path):
+    """分离产出的帧网格浮点在写入产物前吸附到 0.1 秒，微段按规则并入或丢弃。"""
+    turns = (
+        SpeakerSegment("SPEAKER_00", 0.2385398981324278, 0.7385398981324278),
+        SpeakerSegment("SPEAKER_00", 0.7614601018675722, 0.7814601018675722),
+        SpeakerSegment("SPEAKER_01", 0.8314601018675722, 1.1314601018675722),
+        SpeakerSegment("SPEAKER_01", 1.1614601018675722, 1.1814601018675722),
+        SpeakerSegment("SPEAKER_00", 1.2614601018675722, 1.5614601018675722),
+        SpeakerSegment("SPEAKER_01", 1.6114601018675722, 1.6314601018675722),
+    )
+    video = make_video(tmp_path, "网格.mp4")
+    with make_client(tmp_path, diarizer=CannedDiarizer(turns=turns)) as client:
+        task = submit_task(client, video)
+        wait_for(lambda: get_task(client, task["id"])["state"] == "completed")
+        done = get_task(client, task["id"])
+        data = client.get(f"/api/tasks/{task['id']}/diarization").json()
+    timeline = [
+        (segment["index"], sp["label"], segment["start"], segment["end"])
+        for sp in data["speakers"]
+        for segment in sp["segments"]
+    ]
+    timeline.sort()
+    assert [(sp, start, end) for _i, sp, start, end in timeline] == [
+        ("SPEAKER_00", 0.2, 0.8),  # 前邻居被其后的零长微段扩展到 0.8
+        ("SPEAKER_01", 0.8, 1.2),  # 起点 0.8 与零长微段同刻度
+        ("SPEAKER_00", 1.3, 1.6),
+    ]
+    for _index, _speaker, start, end in timeline:
+        for value in (start, end):
+            assert math.isclose(value * 10, round(value * 10), abs_tol=1e-6), (
+                f"边界 {value} 应落在 0.1 秒网格上"
+            )
+        assert end - start >= 0.1 - 1e-9
+    # 最后一个零长微段两侧都不是同说话人：丢弃，原区间留白
+    assert all(not (1.6 < start <= 1.63) for _i, _sp, start, _e in timeline)
+
+    ws = Path(done["workspace_dir"])
+    artifact = json.loads((ws / DIARIZATION).read_text(encoding="utf-8"))
+    assert [
+        (s["speaker"], s["start"], s["end"]) for s in artifact["segments"]
+    ] == [
+        (speaker, start, end) for _i, speaker, start, end in timeline
+    ], "写出的产物必须与时间轴（内存结果）一致"
 
 
 def test_时间轴端点拒绝未知任务与未完成任务(tmp_path):

@@ -8,6 +8,11 @@ export function fmtTime(t: number): string {
   return `${m}:${String(s).padStart(2, "0")}`;
 }
 
+// 纯秒、一位小数：校正面板的起止时间，显示值即 0.1 秒网格上的真实值。
+export function fmtSeconds(t: number): string {
+  return t.toFixed(1);
+}
+
 export function trackLabel(t: ProbeTrack): string {
   const parts = [`音轨 ${t.index + 1}`, t.codec ?? "未知编码"];
   if (t.channels != null) {

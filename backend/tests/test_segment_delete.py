@@ -41,7 +41,7 @@ def test_删除时段_时间轴移除_区间不再归属任何人(client, tmp_pa
     body = resp.json()
     assert body["correction"]["state"] == "active"
     assert body["correction"]["revision"] == 1
-    # 原 [0.95, 1.25] 的 SPEAKER_01 时段消失，其余时段保持相对顺序重新编号
+    # 原 [0.95, 1.25] 分离时段网格化为 [1.0, 1.3]，删除后其余时段重新编号
     assert len(body["speakers"]) == 1
     assert segment_by_index(body, 0)[0]["label"] == "SPEAKER_00"
     assert segment_by_index(body, 0)[1] == {"start": 0.2, "end": 0.9, "index": 0}
@@ -63,7 +63,7 @@ def test_删除自动时段创建快照_放弃全部校正恢复(client, tmp_pat
     body = resp.json()
     # 原有的 SPEAKER_00 [0.2,0.9] 被删除，下一个时段顺位到索引 0
     assert segment_by_index(body, 0)[0]["label"] == "SPEAKER_01"
-    assert segment_by_index(body, 0)[1] == {"start": 0.95, "end": 1.25, "index": 0}
+    assert segment_by_index(body, 0)[1] == {"start": 1.0, "end": 1.3, "index": 0}
     assert (Path(task["workspace_dir"]) / "corrections.json").is_file()
 
     discarded = client.delete(f"/api/tasks/{task['id']}/corrections")
@@ -106,14 +106,24 @@ def test_删除不存在的时段返回404(client, tmp_path):
 
 
 def test_删除护栏_剩余时段结构非法时返回400(tmp_path):
-    """删除后无法生成有效校正快照（剩余段结构非法）时返回 400 而非 404。"""
+    """删除后无法生成有效校正快照（剩余段结构非法）时返回 400 而非 404。
+
+    网格化后分离产物不会再写出非法段，这里直接篡改产物模拟历史/损坏数据。
+    """
+    import json
+
     video = make_video(tmp_path)
-    turns = (
-        SpeakerSegment("SPEAKER_00", 0.2, 0.9),
-        SpeakerSegment("SPEAKER_01", 1.0, 0.5),  # 结构非法：start >= end
-    )
-    with make_client(tmp_path, diarizer=CannedDiarizer(turns=turns)) as client:
+    with make_client(tmp_path) as client:
         task = run_to_analysis(client, video)
+        artifact = (
+            Path(task["workspace_dir"]) / "03-diarize" / "diarization.json"
+        )
+        raw = json.loads(artifact.read_text(encoding="utf-8"))
+        raw["segments"] = [
+            {"speaker": "SPEAKER_00", "start": 0.2, "end": 0.9},
+            {"speaker": "SPEAKER_01", "start": 1.0, "end": 0.5},  # 结构非法
+        ]
+        artifact.write_text(json.dumps(raw), encoding="utf-8")
         resp = delete_segment(client, task["id"], 0)
         assert resp.status_code == 400, resp.text
         assert "删除失败：无法生成有效校正快照" in resp.json()["detail"]
