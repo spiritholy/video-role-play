@@ -526,7 +526,7 @@ def test_替换时段_新建说话人必须指定槽位():
 
 def test_替换时段_联动作用于生效快照且继承修订号与历史标签():
     active = {
-        "version": 1,
+        "version": CORRECTIONS_VERSION,
         "base_fingerprint": diarization_fingerprint(GRID_BASE),
         "segments": SHARED,
         "created_labels": ["SPEAKER_05"],
