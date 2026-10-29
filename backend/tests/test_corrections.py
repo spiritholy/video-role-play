@@ -456,6 +456,88 @@ def test_替换时段_只改归属时不联动相邻时段():
     assert snapshot["segments"][1] == SHARED[1]
 
 
+# --- 替换时段：嵌套重叠（邻居跨过整个新段）拆成左右两段 ---------------------
+
+NESTED = [
+    {"speaker": "SPEAKER_00", "start": 0.0, "end": 10.0},
+    {"speaker": "SPEAKER_01", "start": 2.0, "end": 6.0},
+]
+
+
+def test_替换时段_嵌套重叠原地留左段并把右段追加到末尾():
+    snapshot = replace(
+        segments=NESTED,
+        index=1,
+        start=3.0,
+        end=6.0,
+        results=[{"start": 3.0, "end": 6.0, "target": "SPEAKER_01"}],
+    )
+    assert snapshot["segments"] == [
+        {"speaker": "SPEAKER_00", "start": 0.0, "end": 3.0},
+        {"speaker": "SPEAKER_01", "start": 3.0, "end": 6.0},
+        # 右段追加在列表末尾：原有时段索引不变，前端按 index 重新定位
+        {"speaker": "SPEAKER_00", "start": 6.0, "end": 10.0},
+    ]
+
+
+def test_替换时段_嵌套重叠同时改两端拆分两侧():
+    snapshot = replace(
+        segments=NESTED,
+        index=1,
+        start=3.0,
+        end=5.0,
+        results=[{"start": 3.0, "end": 5.0, "target": "SPEAKER_01"}],
+    )
+    assert [s["start"] for s in snapshot["segments"]] == [0.0, 3.0, 5.0]
+    assert [s["end"] for s in snapshot["segments"]] == [3.0, 5.0, 10.0]
+
+
+def test_替换时段_嵌套拆分时不足一刻度的一侧被丢弃():
+    """off-grid 只读数据下某一侧不足 0.1 秒：丢弃该侧而不是留下非法段。"""
+    nested = [
+        {"speaker": "SPEAKER_00", "start": 0.0, "end": 10.04},
+        {"speaker": "SPEAKER_01", "start": 2.0, "end": 6.0},
+    ]
+    snapshot = replace(
+        segments=nested,
+        index=1,
+        start=2.0,
+        end=10.0,
+        results=[{"start": 2.0, "end": 10.0, "target": "SPEAKER_01"}],
+    )
+    assert snapshot["segments"] == [
+        {"speaker": "SPEAKER_00", "start": 0.0, "end": 2.0},
+        {"speaker": "SPEAKER_01", "start": 2.0, "end": 10.0},
+    ]
+
+
+# --- 替换时段：缺省外边界沿用原值，不静默改写 -------------------------------
+
+
+def test_替换时段_网格基线纯改派不传起止时外边界完全不变():
+    snapshot = replace(
+        index=0, results=[{"start": 0.2, "end": 0.9, "target": "SPEAKER_01"}]
+    )
+    assert snapshot["segments"][0] == {
+        "speaker": "SPEAKER_01", "start": 0.2, "end": 0.9,
+    }
+    assert snapshot["segments"][1:] == GRID_BASE[1:]
+
+
+def test_替换时段_off_grid只读数据缺省外边界不静默吸附网格():
+    """缺省起止保留原边界精确值：off-grid 数据不再被悄悄吸附成网格值。"""
+    off_grid = [
+        {"speaker": "SPEAKER_00", "start": 0.2385398981324278, "end": 0.7385398981324278},
+        {"speaker": "SPEAKER_01", "start": 1.0, "end": 1.5},
+    ]
+    with pytest.raises(ValueError, match="精确覆盖请求的起止"):
+        replace(
+            segments=off_grid,
+            index=0,
+            results=[{"start": 0.2, "end": 0.7, "target": "SPEAKER_01"}],
+        )
+
+
 # --- 替换时段：时间网格、新建槽位与快照继承 ---------------------------------
 
 def test_替换时段_请求与结果边界吸附到零点一秒网格():

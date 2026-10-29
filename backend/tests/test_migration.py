@@ -295,3 +295,45 @@ def test_时间轴与工作区列表显式提示需要迁移_迁移后校正照�
 
     item = {w["name"]: w for w in client.get("/api/workspaces").json()["workspaces"]}["迁移提示"]
     assert item["needs_migration"] is False
+
+
+def test_无可编辑快照的未迁移工作区锁定编辑_迁移后恢复(client, tmp_path):
+    """没有校正快照但分离产物未对齐网格：编辑锁定并提示迁移，迁移后恢复。"""
+    video = make_video(tmp_path, "未迁移锁定.mp4")
+    task = run_to_analysis(client, video)
+    ws = Path(task["workspace_dir"])
+    artifact = json.loads((ws / ARTIFACT).read_text(encoding="utf-8"))
+    artifact["segments"] = [
+        {"speaker": "SPEAKER_00", "start": 0.2385398981324278, "end": 0.7385398981324278},
+        {"speaker": "SPEAKER_01", "start": 0.8314601018675722, "end": 1.3014601018675722},
+    ]
+    (ws / ARTIFACT).write_text(
+        json.dumps(artifact, ensure_ascii=False), encoding="utf-8"
+    )
+
+    data = client.get(f"/api/tasks/{task['id']}/diarization").json()
+    correction = data["correction"]
+    # 没有快照可放弃：状态保持 none，但不可编辑并给出可读原因
+    assert correction["state"] == "none"
+    assert correction["editable"] is False
+    assert correction["message"]
+    assert "scripts/migrate_time_grid.py" in correction["message"]
+    assert "0.1 秒时间网格" in correction["message"]
+    assert correction["locked_reason"] == correction["message"]
+
+    resp = client.put(
+        f"/api/tasks/{task['id']}/segments/0",
+        json={"results": [{"start": 0.2, "end": 0.7, "target": "SPEAKER_01"}]},
+    )
+    assert resp.status_code == 409, resp.text
+    assert "scripts/migrate_time_grid.py" in resp.json()["detail"]
+    assert not (ws / SNAPSHOT).is_file(), "锁定期间不得写入校正快照"
+
+    migration.apply_migration(tmp_path / "workspaces")
+
+    data = client.get(f"/api/tasks/{task['id']}/diarization").json()
+    correction = data["correction"]
+    assert correction["state"] == "none"
+    assert correction["editable"] is True
+    assert correction["message"] is None
+    assert correction["locked_reason"] is None

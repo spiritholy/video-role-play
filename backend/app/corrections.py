@@ -22,12 +22,11 @@ _CORRECTIONS = "corrections.json"
 # 读取时显式标记 needs_migration 而不是静默按指纹失配回自动结果。
 CORRECTIONS_VERSION = 2
 _LABEL_NUMBER = re.compile(r"SPEAKER_(\d+)\Z")
-# 时段最小宽度：用于声纹改派定位的容差与浮点比较，避免退化区间。
-MIN_SEGMENT_SECONDS = 1e-6
-# 切分结果区间最小宽度（秒）：全项目时间网格的一个刻度。
-MIN_SPLIT_SECONDS = GRID_SECONDS
-# 切分结果区间时间比较容差：拖动/换算产生的浮点误差在此范围内视为连续覆盖。
-_SPLIT_TOLERANCE = 1e-6
+# 时段最小宽度（秒）：全项目时间网格的一个刻度（ADR-0009）。切分结果区间、
+# 生效快照与边界调整后的邻居共用同一条不变量。
+MIN_SEGMENT_SECONDS = GRID_SECONDS
+# 时间比较容差：拖动/换算产生的浮点误差在此范围内视为连续覆盖、同一时刻。
+_TIME_TOLERANCE = 1e-6
 # 时段合并的双重上限：单个间隙与一次合并累计纳入的间隙都不超过 3 秒。
 MERGE_MAX_GAP_SECONDS = 3.0
 _MERGE_GAP_TOLERANCE = 1e-6
@@ -192,9 +191,14 @@ def _effective_snapshot_segments(
 
 
 def _replace_bound(value, fallback: float) -> float:
-    """请求的外边界：缺省沿用原边界；给出时吸附到 0.1 秒时间网格。"""
+    """请求的外边界：缺省沿用原边界精确值；给出时吸附到 0.1 秒时间网格。
+
+    ADR-0009 之后可编辑工作区的边界一定在网格上，缺省分支对编辑态是无操作
+    （精确值即网格值）；对网格化之前遗留的 off-grid 只读数据，缺省分支保持
+    不篡改，绝不借缺省值把原始边界悄悄吸附到网格。
+    """
     if value is None:
-        return round_to_grid(fallback)
+        return fallback
     try:
         number = float(value)
     except (TypeError, ValueError) as e:
@@ -241,42 +245,37 @@ def _normalize_replace_results(results) -> list[dict]:
     return normalized
 
 
-def _left_handoff(
-    current: list[dict], index: int, original: dict, tol: float
-) -> int | None:
-    """与原段起始端交接的左侧时段索引；没有则返回 None。
+def _handoff_neighbors(
+    current: list[dict],
+    index: int,
+    original: dict,
+    *,
+    side: str,
+    bound: float,
+    tol: float,
+) -> list[int]:
+    """与本次调整的某一端相接或重叠、需要联动的邻居索引（按方向参数化）。
 
-    取起点更早、终点最晚的时段（时间上紧邻的左侧段）。终点不早于原段
-    终点的是嵌套包含，不是交接边界——调整它会把外层时段整段截断。
+    起点端：邻居起点早于新起点，且终点不早于原起点（共享交接边界）或越过
+    新起点（与新段重叠）。终点端对称。原本隔着空隙、新旧边界都没伸到邻居
+    时不联动，保留空隙语义。返回全部受影响邻居——嵌套包含的邻居也在此列，
+    由调用方拆成左右两段；不再像旧实现那样把嵌套邻居排除在外。
     """
-    candidates = [
-        (j, seg)
+    if side == "start":
+        return [
+            j
+            for j, seg in enumerate(current)
+            if j != index
+            and seg["start"] < bound - tol
+            and (seg["end"] >= original["start"] - tol or seg["end"] > bound + tol)
+        ]
+    return [
+        j
         for j, seg in enumerate(current)
         if j != index
-        and seg["start"] < original["start"] - tol
-        and seg["end"] < original["end"] - tol
+        and seg["end"] > bound + tol
+        and (seg["start"] <= original["end"] + tol or seg["start"] < bound - tol)
     ]
-    if not candidates:
-        return None
-    j, _ = max(candidates, key=lambda pair: (pair[1]["end"], pair[1]["start"], pair[0]))
-    return j
-
-
-def _right_handoff(
-    current: list[dict], index: int, original: dict, tol: float
-) -> int | None:
-    """与原段结束端交接的右侧时段索引；没有则返回 None（嵌套包含同上）。"""
-    candidates = [
-        (j, seg)
-        for j, seg in enumerate(current)
-        if j != index
-        and seg["end"] > original["end"] + tol
-        and seg["start"] > original["start"] + tol
-    ]
-    if not candidates:
-        return None
-    j, _ = min(candidates, key=lambda pair: (pair[1]["start"], pair[1]["end"], pair[0]))
-    return j
 
 
 def _overlapping_pairs(segments: list[dict], tol: float) -> set[tuple[int, int]]:
@@ -304,10 +303,16 @@ def apply_segment_replace(
 
     这是「写层收敛」后的单一替换语义（ADR-0008）：时段切分与说话人改派都
     是它的特例——单结果区间、start/end 缺省即整段改派。
-    结果区间必须精确覆盖**请求里的** start/end（缺省即原时段边界）、按时间
-    连续、每段至少 0.1 秒，全部边界吸附到 0.1 秒网格；拒绝条件为区间、归属、
-    外边界三者与原段全同（即既无归属变化也无外边界变化）。校验失败抛
-    ValueError，函数是纯函数，调用方负责持久化。
+    结果区间必须精确覆盖**请求里的** start/end（缺省即原时段边界，保留精确
+    值）、按时间连续、每段至少 0.1 秒，全部边界吸附到 0.1 秒网格；拒绝条件
+    为区间、归属、外边界三者与原段全同（即既无归属变化也无外边界变化）。
+
+    联动：改一端时只有与该边界相接或重叠的邻居才同步退让，原有空隙且新边界
+    未伸到邻居时不联动。邻居跨过整个新段（嵌套包含）时拆成左右两段以消解
+    该处重叠：左段留在原索引，右段追加到列表末尾——不重排、不改变其他时段
+    的 index，前端保存后按 index 重新定位依赖这一点。邻居被压到不足一个
+    刻度则整次调整被拒。校验失败抛 ValueError，函数是纯函数，调用方负责
+    持久化。
     """
     if snapshot_state(base_segments, snapshot, base_fingerprint) != "active":
         snapshot = None  # 无效快照不继承修订号或历史新建说话人
@@ -321,7 +326,7 @@ def apply_segment_replace(
         raise ValueError("请求的起止时间非法")
 
     normalized = _normalize_replace_results(results)
-    tol = _SPLIT_TOLERANCE
+    tol = _TIME_TOLERANCE
     if (
         abs(normalized[0]["start"] - new_start) > tol
         or abs(normalized[-1]["end"] - new_end) > tol
@@ -333,7 +338,7 @@ def apply_segment_replace(
         if b["start"] > a["end"] + tol:
             raise ValueError("结果区间必须按时间连续且精确覆盖请求的起止")
     for item in normalized:
-        if item["end"] - item["start"] + tol < MIN_SPLIT_SECONDS:
+        if item["end"] - item["start"] + tol < MIN_SEGMENT_SECONDS:
             raise ValueError("每个结果区间至少 0.1 秒")
 
     known = {s["speaker"] for s in current}
@@ -369,32 +374,95 @@ def apply_segment_replace(
         raise ValueError("至少一个结果区间需改变归属，或外边界需发生变化")
 
     edited = [dict(s) for s in current]
-    # 相邻时段共享交接边界：改一端时同步移动相邻段的对应端。共享/重叠的
-    # 邻居无条件下联动（含把重叠消解为共享边界）；隔着空隙时只有新边界
-    # 伸进邻居才联动。邻居被压到不足一个刻度则整次调整拒绝。
-    if abs(new_start - original["start"]) > tol:
-        left = _left_handoff(current, segment_index, original, tol)
-        if left is not None and (
-            current[left]["end"] >= original["start"] - tol
-            or new_start <= current[left]["end"] + tol
+    appended: list[dict] = []
+    start_moved = abs(new_start - original["start"]) > tol
+    end_moved = abs(new_end - original["end"]) > tol
+    # 以未改动的 current 为基准一次算清所有受影响邻居，再统一落到 edited：
+    # 边改边选会让后一个邻居看到前一个邻居已被改写的状态，结果随遍历顺序漂移。
+    affected: list[int] = []
+    if start_moved:
+        for j in _handoff_neighbors(
+            current,
+            segment_index,
+            original,
+            side="start",
+            bound=new_start,
+            tol=tol,
         ):
-            edited[left]["end"] = new_start
-            if edited[left]["end"] - edited[left]["start"] + tol < GRID_SECONDS:
-                raise ValueError("相邻时段将被压到不足 0.1 秒，无法调整")
-    if abs(new_end - original["end"]) > tol:
-        right = _right_handoff(current, segment_index, original, tol)
-        if right is not None and (
-            current[right]["start"] <= original["end"] + tol
-            or new_end >= current[right]["start"] - tol
+            if j not in affected:
+                affected.append(j)
+    if end_moved:
+        for j in _handoff_neighbors(
+            current,
+            segment_index,
+            original,
+            side="end",
+            bound=new_end,
+            tol=tol,
         ):
-            edited[right]["start"] = new_end
-            if edited[right]["end"] - edited[right]["start"] + tol < GRID_SECONDS:
+            if j not in affected:
+                affected.append(j)
+
+    for j in affected:
+        seg = current[j]
+        if seg["start"] < new_start - tol and seg["end"] > new_end + tol:
+            # 邻居跨过整个新段（嵌套包含）：拆成左右两段以消解这里遗留的
+            # 重叠。左段留在原索引，右段追加到列表末尾——不重排、不改变
+            # 其他时段的 index。两段都落在网格上时不会短于一个刻度；某一侧
+            # 不足一个刻度（off-grid 只读数据）时丢弃该侧，但不得两侧都丢。
+            left = {
+                "speaker": seg["speaker"], "start": seg["start"], "end": new_start,
+            }
+            right = {
+                "speaker": seg["speaker"], "start": new_end, "end": seg["end"],
+            }
+            left_ok = left["end"] - left["start"] + tol >= MIN_SEGMENT_SECONDS
+            right_ok = right["end"] - right["start"] + tol >= MIN_SEGMENT_SECONDS
+            if not left_ok and not right_ok:
                 raise ValueError("相邻时段将被压到不足 0.1 秒，无法调整")
-    # 重叠护栏：结果区间连续覆盖 [new_start, new_end]，按外边界判定即等价
-    # 于逐段判定。对联动的邻居同样生效，拒绝任何新制造的重叠。
+            if left_ok:
+                edited[j] = left
+                if right_ok:
+                    appended.append(right)
+            else:
+                edited[j] = right
+            continue
+        if start_moved and seg["start"] < new_start - tol:
+            edited[j]["end"] = new_start
+            if edited[j]["end"] - edited[j]["start"] + tol < MIN_SEGMENT_SECONDS:
+                raise ValueError("相邻时段将被压到不足 0.1 秒，无法调整")
+        elif end_moved and seg["end"] > new_end + tol:
+            edited[j]["start"] = new_end
+            if edited[j]["end"] - edited[j]["start"] + tol < MIN_SEGMENT_SECONDS:
+                raise ValueError("相邻时段将被压到不足 0.1 秒，无法调整")
+
     edited[segment_index] = {
         "speaker": final[0]["speaker"], "start": new_start, "end": new_end,
     }
+    # 候选公式只看邻居朝外的一侧：新段扩展后可能把原本相邻的整段吞掉
+    # （邻居完全落在 [new_start, new_end] 内）。此时裁剪结果必然不足一个
+    # 刻度，按压缩拒绝，而不是留给重叠护栏报一个笼统的"制造新重叠"。
+    # 只处理本次新制造的吞并；原本就与选中段重叠的邻居不因扩张而改判。
+    for j, seg in enumerate(current):
+        if j == segment_index or j in affected:
+            continue
+        swallowed = (
+            seg["start"] >= new_start - tol
+            and seg["end"] <= new_end + tol
+            and seg["end"] > new_start + tol
+            and seg["start"] < new_end - tol
+        )
+        if not swallowed:
+            continue
+        before = min(seg["end"], original["end"]) - max(
+            seg["start"], original["start"]
+        )
+        if before <= tol:
+            raise ValueError("相邻时段将被压到不足 0.1 秒，无法调整")
+    # 重叠护栏：结果区间连续覆盖 [new_start, new_end]，按外边界判定即等价
+    # 于逐段判定。先校验原地改写的时段——追加的右段是原嵌套邻居区间的子集，
+    # 其重叠在原表中已存在；且追加段是新的索引，纳入按索引比较的护栏会被
+    # 误报成"新重叠"。
     if not _overlapping_pairs(edited, tol) <= _overlapping_pairs(current, tol):
         raise ValueError("边界调整会制造新的时段重叠")
 
@@ -404,6 +472,7 @@ def apply_segment_replace(
             segments.extend(final)
         else:
             segments.append(seg)
+    segments.extend(appended)
     if _valid_segments(segments) is None:
         # 护栏：不写一份写入即作废的快照。
         raise ValueError("调整后的时段表非法")
@@ -664,8 +733,8 @@ def apply_voiceprint_reassign(
     matches = [
         i for i, s in enumerate(current)
         if s["speaker"] == from_label
-        and math.isclose(s["start"], start, abs_tol=MIN_SEGMENT_SECONDS)
-        and math.isclose(s["end"], end, abs_tol=MIN_SEGMENT_SECONDS)
+        and math.isclose(s["start"], start, abs_tol=_TIME_TOLERANCE)
+        and math.isclose(s["end"], end, abs_tol=_TIME_TOLERANCE)
     ]
     if not matches:
         raise ValueError("说话人时段不存在")
