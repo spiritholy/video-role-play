@@ -643,6 +643,38 @@ def create_app(
             ) from e
         return _timeline_payload(task)
 
+    @app.post("/api/tasks/{task_id}/segments/{segment_index}/merge")
+    def merge_segment(task_id: str, segment_index: int):
+        """合并选中时段与同说话人的连续邻居：间隙一并纳入，立即保存快照。
+
+        合并改变段数、快照索引前移，响应在刷新后的时间轴之外回传合并后
+        时段的 speaker/index/start/end，供前端在索引前移后重新定位。
+        没有可合并的同说话人邻居或间隙超限时拒绝且不产生部分保存。
+        """
+        task = _require_task(manager, task_id)
+        raw = _load_diarization(task)
+        snapshot, state = _correction_snapshot(task, raw)
+        status = _correction_status(
+            task, snapshot, state, manager.workspace_busy(str(task.workspace_dir))
+        )
+        if not status["editable"]:
+            raise HTTPException(status_code=409, detail=status["locked_reason"])
+        try:
+            updated, merged = corrections.apply_segment_merge(
+                raw.get("segments", []),
+                snapshot,
+                segment_index,
+                _diarization_fingerprint(raw),
+            )
+            corrections.write_corrections(Path(task.workspace_dir), updated)
+        except ValueError as e:
+            raise HTTPException(
+                status_code=_correction_write_status(e), detail=str(e)
+            ) from e
+        payload = _timeline_payload(task)
+        payload["merged"] = merged
+        return payload
+
     @app.delete("/api/tasks/{task_id}/segments/{segment_index}")
     def delete_segment(task_id: str, segment_index: int):
         """人工删除一个生效时段：该区间不再归属任何说话人，立即保存快照。

@@ -6,6 +6,8 @@ import { DetailOverview } from "./DetailOverview";
 import { SplitPanel } from "./SplitPanel";
 import type { PanelShortcuts } from "./SplitPanel";
 import type {
+  MergeOutcome,
+  MergedSegment,
   Playing,
   SplitOutcome,
   SplitResult,
@@ -28,6 +30,7 @@ export interface DetailModalProps {
   onDelete: (
     segment: TimelineSegment,
   ) => Promise<{ ok: boolean; detail: string | null }>;
+  onMerge: (segment: TimelineSegment) => Promise<MergeOutcome>;
   onReassign: (
     segment: TimelineSegment,
     target: string,
@@ -50,6 +53,7 @@ export function DetailModal({
   editable,
   onPlay,
   onDelete,
+  onMerge,
   onReassign,
   onRename,
   onSplit,
@@ -102,8 +106,31 @@ export function DetailModal({
   // 切分/改派保存成功后保持弹窗打开：清空草稿标记，并把选中段更新为保存后
   // 时间轴中的同一段——优先按 index 定位（改派后 index 不变，切分后首子区间
   // 继承 index），start 兜底（基础分离可能存在同 start 的重叠时段）。
-  function handleSaved(updated: Timeline) {
+  // 合并会改变段数、索引前移，旧 index 不再成立，必须按后端回传的合并后
+  // 时段（speaker + 新 index + 起止）重新选中。
+  function handleSaved(updated: Timeline, merged?: MergedSegment) {
     setDraftDirty(false);
+    if (merged) {
+      const items = orderedSegmentsOf(updated);
+      const target =
+        items.find(
+          (item) =>
+            item.speaker === merged.speaker &&
+            item.segment.index === merged.index &&
+            item.segment.start === merged.start &&
+            item.segment.end === merged.end,
+        ) ??
+        items.find(
+          (item) =>
+            item.speaker === merged.speaker &&
+            item.segment.start === merged.start &&
+            item.segment.end === merged.end,
+        );
+      if (target) {
+        setSelected({ speaker: target.speaker, segment: target.segment });
+      }
+      return;
+    }
     if (selected === null) return;
     const items = orderedSegmentsOf(updated);
     const same =
@@ -145,7 +172,8 @@ export function DetailModal({
         target &&
         (target.tagName === "INPUT" ||
           target.tagName === "TEXTAREA" ||
-          target.tagName === "SELECT")
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
       ) {
         return;
       }
@@ -159,6 +187,21 @@ export function DetailModal({
         event.preventDefault();
         if (event.key === " ") shortcutRef.current?.play();
         else shortcutRef.current?.deleteSegment();
+        return;
+      }
+      if (event.key === "m" || event.key === "M") {
+        // M 键发起合并，与空格/Delete/方向键互不冲突；带修饰键时留给浏览器。
+        if (
+          selected === null ||
+          event.repeat ||
+          event.ctrlKey ||
+          event.metaKey ||
+          event.altKey
+        ) {
+          return;
+        }
+        event.preventDefault();
+        shortcutRef.current?.merge();
         return;
       }
       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
@@ -233,6 +276,7 @@ export function DetailModal({
             playPos={playPos}
             onPlay={(seg) => onPlay(taskId, selected.speaker, seg)}
             onDelete={onDelete}
+            onMerge={onMerge}
             onReassign={onReassign}
             onRename={onRename}
             onSplit={onSplit}
