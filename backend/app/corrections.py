@@ -312,6 +312,232 @@ def apply_segment_split(
     }
 
 
+def _replace_bound(value, fallback: float) -> float:
+    """请求的外边界：缺省沿用原边界；给出时吸附到 0.1 秒时间网格。"""
+    if value is None:
+        return round_to_grid(fallback)
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as e:
+        raise ValueError("请求的起止时间非法") from e
+    if not math.isfinite(number) or number < 0:
+        raise ValueError("请求的起止时间非法")
+    return round_to_grid(number)
+
+
+def _normalize_replace_results(results) -> list[dict]:
+    """归一化并校验替换结果区间：时间一律吸附到网格，返回按时间排序的列表。"""
+    if not isinstance(results, list) or not results:
+        raise ValueError("结果区间非法")
+    normalized: list[dict] = []
+    for item in results:
+        if not isinstance(item, dict):
+            raise ValueError("结果区间非法")
+        target = item.get("target")
+        try:
+            start = float(item.get("start"))
+            end = float(item.get("end"))
+        except (TypeError, ValueError) as e:
+            raise ValueError("结果区间时间非法") from e
+        if not isinstance(target, str) or not target:
+            raise ValueError("结果区间必须指定说话人")
+        if (
+            not math.isfinite(start)
+            or not math.isfinite(end)
+            or start < 0
+            or end <= start
+        ):
+            raise ValueError("结果区间时间非法")
+        normalized.append(
+            {
+                # 输入若非网格值一律吸附（ADR-0009）；吸附后退化的区间由
+                # 最短时长校验拒绝，而不是静默丢弃。
+                "start": round_to_grid(start),
+                "end": round_to_grid(end),
+                "target": target,
+                "slot": str(item.get("slot") or ""),
+            }
+        )
+    normalized.sort(key=lambda item: (item["start"], item["end"]))
+    return normalized
+
+
+def _left_handoff(
+    current: list[dict], index: int, original: dict, tol: float
+) -> int | None:
+    """与原段起始端交接的左侧时段索引；没有则返回 None。
+
+    取起点更早、终点最晚的时段（时间上紧邻的左侧段）。终点不早于原段
+    终点的是嵌套包含，不是交接边界——调整它会把外层时段整段截断。
+    """
+    candidates = [
+        (j, seg)
+        for j, seg in enumerate(current)
+        if j != index
+        and seg["start"] < original["start"] - tol
+        and seg["end"] < original["end"] - tol
+    ]
+    if not candidates:
+        return None
+    j, _ = max(candidates, key=lambda pair: (pair[1]["end"], pair[1]["start"], pair[0]))
+    return j
+
+
+def _right_handoff(
+    current: list[dict], index: int, original: dict, tol: float
+) -> int | None:
+    """与原段结束端交接的右侧时段索引；没有则返回 None（嵌套包含同上）。"""
+    candidates = [
+        (j, seg)
+        for j, seg in enumerate(current)
+        if j != index
+        and seg["end"] > original["end"] + tol
+        and seg["start"] > original["start"] + tol
+    ]
+    if not candidates:
+        return None
+    j, _ = min(candidates, key=lambda pair: (pair[1]["start"], pair[1]["end"], pair[0]))
+    return j
+
+
+def _overlapping_pairs(segments: list[dict], tol: float) -> set[tuple[int, int]]:
+    """按位置返回当前重叠的时段对，用于拒绝"调整制造新重叠"。"""
+    pairs: set[tuple[int, int]] = set()
+    for a in range(len(segments)):
+        for b in range(a + 1, len(segments)):
+            first, second = segments[a], segments[b]
+            if min(first["end"], second["end"]) - max(first["start"], second["start"]) > tol:
+                pairs.add((a, b))
+    return pairs
+
+
+def apply_segment_replace(
+    base_segments: list[dict],
+    snapshot: dict | None,
+    segment_index: int,
+    results,
+    *,
+    start: float | None = None,
+    end: float | None = None,
+    base_fingerprint: str | None = None,
+) -> dict:
+    """用新的起止与完整结果区间列表原子替换一个生效时段。
+
+    这是「写层收敛」后的单一替换语义（ADR-0008）：切分与改派是其特例——
+    start/end 缺省时行为与 apply_segment_split / apply_reassignment 一致。
+    结果区间必须精确覆盖**请求里的** start/end（缺省即原时段边界）、按时间
+    连续、每段至少 0.1 秒，全部边界吸附到 0.1 秒网格；拒绝条件为区间、归属、
+    外边界三者与原段全同（即既无归属变化也无外边界变化）。校验失败抛
+    ValueError，函数是纯函数，调用方负责持久化。
+    """
+    if snapshot_state(base_segments, snapshot, base_fingerprint) != "active":
+        snapshot = None  # 无效快照不继承修订号或历史新建说话人
+    current = _effective_snapshot_segments(base_segments, snapshot, base_fingerprint)
+    if not isinstance(segment_index, int) or not 0 <= segment_index < len(current):
+        raise ValueError("说话人时段不存在")
+    original = current[segment_index]
+    new_start = _replace_bound(start, original["start"])
+    new_end = _replace_bound(end, original["end"])
+    if new_start >= new_end:
+        raise ValueError("请求的起止时间非法")
+
+    normalized = _normalize_replace_results(results)
+    tol = _SPLIT_TOLERANCE
+    if (
+        abs(normalized[0]["start"] - new_start) > tol
+        or abs(normalized[-1]["end"] - new_end) > tol
+    ):
+        raise ValueError("结果区间必须精确覆盖请求的起止")
+    for a, b in zip(normalized, normalized[1:]):
+        if b["start"] < a["end"] - tol:
+            raise ValueError("结果区间必须按时间连续且互不重叠")
+        if b["start"] > a["end"] + tol:
+            raise ValueError("结果区间必须按时间连续且精确覆盖请求的起止")
+    for item in normalized:
+        if item["end"] - item["start"] + tol < MIN_SPLIT_SECONDS:
+            raise ValueError("每个结果区间至少 0.1 秒")
+
+    known = {s["speaker"] for s in current}
+    created_labels = list((snapshot or {}).get("created_labels") or [])
+    slot_labels: dict[str, str] = {}
+    final: list[dict] = []
+    for item in normalized:
+        target = item["target"]
+        if target == _NEW_SLOT_TOKEN:
+            slot = item.get("slot")
+            if not slot:
+                raise ValueError("新建说话人必须指定槽位")
+            if slot not in slot_labels:
+                slot_labels[slot] = next_speaker_label(current, created_labels)
+                created_labels.append(slot_labels[slot])
+            speaker = slot_labels[slot]
+        else:
+            if target not in known:
+                raise ValueError(f"说话人不存在: {target}")
+            speaker = target
+        final.append(
+            {"speaker": speaker, "start": item["start"], "end": item["end"]}
+        )
+
+    boundary_changed = (
+        abs(new_start - original["start"]) > tol
+        or abs(new_end - original["end"]) > tol
+    )
+    ownership_changed = any(
+        seg["speaker"] != original["speaker"] for seg in final
+    )
+    if not boundary_changed and not ownership_changed:
+        raise ValueError("至少一个结果区间需改变归属，或外边界需发生变化")
+
+    edited = [dict(s) for s in current]
+    # 相邻时段共享交接边界：改一端时同步移动相邻段的对应端。共享/重叠的
+    # 邻居无条件下联动（含把重叠消解为共享边界）；隔着空隙时只有新边界
+    # 伸进邻居才联动。邻居被压到不足一个刻度则整次调整拒绝。
+    if abs(new_start - original["start"]) > tol:
+        left = _left_handoff(current, segment_index, original, tol)
+        if left is not None and (
+            current[left]["end"] >= original["start"] - tol
+            or new_start <= current[left]["end"] + tol
+        ):
+            edited[left]["end"] = new_start
+            if edited[left]["end"] - edited[left]["start"] + tol < GRID_SECONDS:
+                raise ValueError("相邻时段将被压到不足 0.1 秒，无法调整")
+    if abs(new_end - original["end"]) > tol:
+        right = _right_handoff(current, segment_index, original, tol)
+        if right is not None and (
+            current[right]["start"] <= original["end"] + tol
+            or new_end >= current[right]["start"] - tol
+        ):
+            edited[right]["start"] = new_end
+            if edited[right]["end"] - edited[right]["start"] + tol < GRID_SECONDS:
+                raise ValueError("相邻时段将被压到不足 0.1 秒，无法调整")
+    # 重叠护栏：结果区间连续覆盖 [new_start, new_end]，按外边界判定即等价
+    # 于逐段判定。对联动的邻居同样生效，拒绝任何新制造的重叠。
+    edited[segment_index] = {
+        "speaker": final[0]["speaker"], "start": new_start, "end": new_end,
+    }
+    if not _overlapping_pairs(edited, tol) <= _overlapping_pairs(current, tol):
+        raise ValueError("边界调整会制造新的时段重叠")
+
+    segments: list[dict] = []
+    for i, seg in enumerate(edited):
+        if i == segment_index:
+            segments.extend(final)
+        else:
+            segments.append(seg)
+    if _valid_segments(segments) is None:
+        # 护栏：不写一份写入即作废的快照。
+        raise ValueError("调整后的时段表非法")
+    return {
+        "version": CORRECTIONS_VERSION,
+        "base_fingerprint": base_fingerprint or diarization_fingerprint(base_segments),
+        "segments": segments,
+        "created_labels": created_labels,
+        "revision": int((snapshot or {}).get("revision") or 0) + 1,
+        "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+
+
 def apply_segment_delete(
     base_segments: list[dict],
     snapshot: dict | None,

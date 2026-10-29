@@ -5,6 +5,7 @@ import pytest
 from app.corrections import (
     apply_reassignment,
     apply_segment_delete,
+    apply_segment_replace,
     apply_segment_split,
     diarization_fingerprint,
     effective_segments,
@@ -195,3 +196,331 @@ def test_接受命名建议写入校正快照且不改时段():
     assert apply_voiceprint_rename(BASE, snapshot, "SPEAKER_01", "Rachel")[
         "renames"
     ] == {"SPEAKER_00": "Ross", "SPEAKER_01": "Rachel"}
+
+
+# --- 替换时段：一次写入新的起止与完整结果区间 -------------------------------
+
+GRID_BASE = [
+    {"speaker": "SPEAKER_00", "start": 0.2, "end": 0.9},
+    {"speaker": "SPEAKER_01", "start": 1.0, "end": 1.3},
+    {"speaker": "SPEAKER_00", "start": 1.3, "end": 1.8},
+]
+
+
+def replace(segments=GRID_BASE, snapshot=None, index=0, results=(), **bounds):
+    return apply_segment_replace(
+        segments, snapshot, index, list(results), **bounds
+    )
+
+
+def test_替换时段_只改归属且外边界不变与改派完全一致():
+    snapshot = replace(
+        index=0, results=[{"start": 0.2, "end": 0.9, "target": "SPEAKER_01"}]
+    )
+    assert snapshot["segments"][0] == {
+        "speaker": "SPEAKER_01", "start": 0.2, "end": 0.9,
+    }
+    assert snapshot["segments"][1:] == GRID_BASE[1:]
+    assert snapshot["revision"] == 1
+    assert snapshot["base_fingerprint"] == diarization_fingerprint(GRID_BASE)
+    assert snapshot["created_labels"] == []
+
+
+def test_替换时段_只改外边界且归属全不变时被接受():
+    snapshot = replace(
+        index=2,
+        start=1.3,
+        end=1.9,
+        results=[{"start": 1.3, "end": 1.9, "target": "SPEAKER_00"}],
+    )
+    assert snapshot["segments"][2] == {
+        "speaker": "SPEAKER_00", "start": 1.3, "end": 1.9,
+    }
+    assert snapshot["segments"][:2] == GRID_BASE[:2]
+    assert snapshot["revision"] == 1
+
+
+def test_替换时段_区间归属与外边界三者全同时拒绝():
+    with pytest.raises(ValueError, match="需改变归属，或外边界需发生变化"):
+        replace(
+            index=0,
+            results=[{"start": 0.2, "end": 0.9, "target": "SPEAKER_00"}],
+        )
+    # 外边界未变、只把同一归属拆成多段：同样没有可保存的变化
+    with pytest.raises(ValueError, match="需改变归属，或外边界需发生变化"):
+        replace(
+            index=0,
+            results=[
+                {"start": 0.2, "end": 0.5, "target": "SPEAKER_00"},
+                {"start": 0.5, "end": 0.9, "target": "SPEAKER_00"},
+            ],
+        )
+
+
+def test_替换时段_结果区间必须精确覆盖请求的起止():
+    with pytest.raises(ValueError, match="必须精确覆盖请求的起止"):
+        replace(index=0, results=[{"start": 0.3, "end": 0.9, "target": "SPEAKER_01"}])
+    with pytest.raises(ValueError, match="必须精确覆盖请求的起止"):
+        replace(
+            index=0,
+            start=0.2,
+            end=1.0,
+            results=[{"start": 0.2, "end": 0.9, "target": "SPEAKER_01"}],
+        )
+
+
+def test_替换时段_结果区间必须按时间连续():
+    with pytest.raises(ValueError, match="连续且精确覆盖请求的起止"):
+        replace(
+            index=0,
+            results=[
+                {"start": 0.2, "end": 0.5, "target": "SPEAKER_00"},
+                {"start": 0.6, "end": 0.9, "target": "SPEAKER_01"},
+            ],
+        )
+    with pytest.raises(ValueError, match="连续且互不重叠"):
+        replace(
+            index=0,
+            results=[
+                {"start": 0.2, "end": 0.6, "target": "SPEAKER_00"},
+                {"start": 0.5, "end": 0.9, "target": "SPEAKER_01"},
+            ],
+        )
+
+
+def test_替换时段_每个结果区间至少零点一秒():
+    # 0.24 吸附到 0.2 后首个区间退化为零宽，必须拒绝而非静默丢弃
+    with pytest.raises(ValueError, match="每个结果区间至少 0.1 秒"):
+        replace(
+            index=0,
+            results=[
+                {"start": 0.2, "end": 0.24, "target": "SPEAKER_00"},
+                {"start": 0.24, "end": 0.9, "target": "SPEAKER_01"},
+            ],
+        )
+
+
+def test_替换时段_请求起止非法时拒绝():
+    with pytest.raises(ValueError, match="请求的起止时间非法"):
+        replace(index=0, start=0.9, end=0.9)
+    with pytest.raises(ValueError, match="请求的起止时间非法"):
+        replace(index=0, start=-0.1, end=0.9)
+
+
+def test_替换时段_校验不存在的时段与说话人():
+    with pytest.raises(ValueError, match="说话人时段不存在"):
+        replace(index=99, results=[{"start": 0.2, "end": 0.9, "target": "SPEAKER_01"}])
+    with pytest.raises(ValueError, match="说话人不存在: SPEAKER_99"):
+        replace(index=0, results=[{"start": 0.2, "end": 0.9, "target": "SPEAKER_99"}])
+
+
+# --- 替换时段：相邻时段共享交接边界 -----------------------------------------
+
+SHARED = [
+    {"speaker": "SPEAKER_00", "start": 0.2, "end": 0.9},
+    {"speaker": "SPEAKER_01", "start": 0.9, "end": 1.3},
+    {"speaker": "SPEAKER_00", "start": 1.4, "end": 1.8},
+]
+
+
+def test_替换时段_调整结束联动右侧时段起点():
+    snapshot = replace(
+        segments=SHARED,
+        index=0,
+        start=0.2,
+        end=1.0,
+        results=[{"start": 0.2, "end": 1.0, "target": "SPEAKER_00"}],
+    )
+    assert snapshot["segments"][0] == {
+        "speaker": "SPEAKER_00", "start": 0.2, "end": 1.0,
+    }
+    assert snapshot["segments"][1] == {
+        "speaker": "SPEAKER_01", "start": 1.0, "end": 1.3,
+    }
+    assert snapshot["segments"][2] == SHARED[2]
+
+
+def test_替换时段_调整起始联动左侧时段终点():
+    snapshot = replace(
+        segments=SHARED,
+        index=1,
+        start=1.0,
+        end=1.3,
+        results=[{"start": 1.0, "end": 1.3, "target": "SPEAKER_01"}],
+    )
+    assert snapshot["segments"][0] == {
+        "speaker": "SPEAKER_00", "start": 0.2, "end": 1.0,
+    }
+    assert snapshot["segments"][1]["start"] == 1.0
+
+
+def test_替换时段_调整把基础分离遗留的重叠消解():
+    overlap_base = [
+        {"speaker": "SPEAKER_00", "start": 0.2, "end": 1.0},
+        {"speaker": "SPEAKER_01", "start": 0.9, "end": 1.5},
+    ]
+    # 原重叠 [0.9, 1.0]：把前段终点推进到 1.1 时，右侧时段起点同步后退，
+    # 重叠被消解为一条共享边界，而不是扩大重叠。
+    snapshot = replace(
+        segments=overlap_base,
+        index=0,
+        start=0.2,
+        end=1.1,
+        results=[{"start": 0.2, "end": 1.1, "target": "SPEAKER_00"}],
+    )
+    assert snapshot["segments"][0]["end"] == 1.1
+    assert snapshot["segments"][1]["start"] == 1.1
+    ordered = sorted(snapshot["segments"], key=lambda s: s["start"])
+    assert all(a["end"] <= b["start"] for a, b in zip(ordered, ordered[1:]))
+
+
+def test_替换时段_相邻段被压到不足一刻度时拒绝():
+    compressible = [
+        {"speaker": "SPEAKER_00", "start": 0.2, "end": 0.9},
+        {"speaker": "SPEAKER_01", "start": 0.9, "end": 1.1},
+    ]
+    with pytest.raises(ValueError, match="相邻时段将被压到不足 0.1 秒"):
+        replace(
+            segments=compressible,
+            index=0,
+            start=0.2,
+            end=1.05,
+            results=[{"start": 0.2, "end": 1.05, "target": "SPEAKER_00"}],
+        )
+    # 恰好压到 0.1 秒仍允许，再退让才拒绝
+    snapshot = replace(
+        segments=compressible,
+        index=0,
+        start=0.2,
+        end=1.0,
+        results=[{"start": 0.2, "end": 1.0, "target": "SPEAKER_00"}],
+    )
+    assert snapshot["segments"][1] == {
+        "speaker": "SPEAKER_01", "start": 1.0, "end": 1.1,
+    }
+
+
+def test_替换时段_首段起点与末段终点无联动只改变覆盖范围():
+    first = replace(
+        index=0,
+        start=0.1,
+        results=[{"start": 0.1, "end": 0.9, "target": "SPEAKER_00"}],
+    )
+    assert first["segments"][0]["start"] == 0.1
+    assert first["segments"][1:] == GRID_BASE[1:]
+
+    last = replace(
+        index=2,
+        end=2.0,
+        results=[{"start": 1.3, "end": 2.0, "target": "SPEAKER_00"}],
+    )
+    assert last["segments"][2]["end"] == 2.0
+    assert last["segments"][:2] == GRID_BASE[:2]
+
+
+def test_替换时段_未触及邻居的空隙调整不联动():
+    gapped = [
+        {"speaker": "SPEAKER_00", "start": 0.2, "end": 0.9},
+        {"speaker": "SPEAKER_01", "start": 1.2, "end": 1.5},
+    ]
+    snapshot = replace(
+        segments=gapped,
+        index=0,
+        start=0.2,
+        end=1.0,
+        results=[{"start": 0.2, "end": 1.0, "target": "SPEAKER_00"}],
+    )
+    assert snapshot["segments"][0]["end"] == 1.0
+    assert snapshot["segments"][1] == gapped[1]
+
+
+def test_替换时段_只改归属时不联动相邻时段():
+    snapshot = replace(
+        segments=SHARED,
+        index=0,
+        results=[{"start": 0.2, "end": 0.9, "target": "SPEAKER_01"}],
+    )
+    assert snapshot["segments"][1] == SHARED[1]
+
+
+# --- 替换时段：时间网格、新建槽位与快照继承 ---------------------------------
+
+def test_替换时段_请求与结果边界吸附到零点一秒网格():
+    snapshot = replace(
+        index=2,
+        start=1.34,
+        end=1.86,
+        results=[{"start": 1.34, "end": 1.86, "target": "SPEAKER_00"}],
+    )
+    assert snapshot["segments"][2]["start"] == 1.3
+    assert snapshot["segments"][2]["end"] == 1.9
+    for seg in snapshot["segments"]:
+        for key in ("start", "end"):
+            assert abs(seg[key] * 10 - round(seg[key] * 10)) < 1e-9
+
+
+def test_替换时段_结果区间内部边界同样吸附到网格():
+    snapshot = replace(
+        index=0,
+        start=0.2,
+        end=0.9,
+        results=[
+            {"start": 0.2, "end": 0.54, "target": "SPEAKER_00"},
+            {"start": 0.54, "end": 0.9, "target": "SPEAKER_01"},
+        ],
+    )
+    assert snapshot["segments"][0] == {
+        "speaker": "SPEAKER_00", "start": 0.2, "end": 0.5,
+    }
+    assert snapshot["segments"][1] == {
+        "speaker": "SPEAKER_01", "start": 0.5, "end": 0.9,
+    }
+
+
+def test_替换时段_新建槽位顺延编号并保留历史标签():
+    first = replace(
+        index=0,
+        results=[{"start": 0.2, "end": 0.9, "target": "__new__", "slot": "新角色"}],
+    )
+    assert first["segments"][0]["speaker"] == "SPEAKER_02"
+    assert first["created_labels"] == ["SPEAKER_02"]
+    assert first["revision"] == 1
+
+    second = replace(
+        snapshot=first,
+        index=0,
+        results=[{"start": 0.2, "end": 0.9, "target": "__new__", "slot": "另一个"}],
+    )
+    assert second["segments"][0]["speaker"] == "SPEAKER_03"
+    assert second["created_labels"] == ["SPEAKER_02", "SPEAKER_03"]
+    assert second["revision"] == 2
+
+
+def test_替换时段_新建说话人必须指定槽位():
+    with pytest.raises(ValueError, match="新建说话人必须指定槽位"):
+        replace(
+            index=0,
+            results=[{"start": 0.2, "end": 0.9, "target": "__new__"}],
+        )
+
+
+def test_替换时段_联动作用于生效快照且继承修订号与历史标签():
+    active = {
+        "version": 1,
+        "base_fingerprint": diarization_fingerprint(GRID_BASE),
+        "segments": SHARED,
+        "created_labels": ["SPEAKER_05"],
+        "revision": 4,
+    }
+    snapshot = replace(
+        snapshot=active,
+        index=0,
+        start=0.2,
+        end=1.0,
+        results=[{"start": 0.2, "end": 1.0, "target": "SPEAKER_00"}],
+    )
+    assert snapshot["revision"] == 5
+    assert snapshot["created_labels"] == ["SPEAKER_05"]
+    assert snapshot["segments"][1]["start"] == 1.0
+    # 不修改输入的生效快照
+    assert active["segments"] == SHARED

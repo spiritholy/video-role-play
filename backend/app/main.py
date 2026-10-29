@@ -85,6 +85,14 @@ class SegmentSplitIn(BaseModel):
     results: list[SplitResultIn] = Field(min_length=2)
 
 
+class SegmentReplaceIn(BaseModel):
+    # 替换时段：新的起止 + 完整结果区间列表。起止缺省时沿用原时段边界，
+    # 因此今天的切分/改派请求形状无需改动即可经同一端点提交。
+    start: float | None = Field(default=None, ge=0)
+    end: float | None = Field(default=None, gt=0)
+    results: list[SplitResultIn] = Field(min_length=1)
+
+
 
 class SuggestionDecisionIn(BaseModel):
     # ignore 只是裁决标记，不删除建议；accept 才会并入人工校正层。
@@ -674,6 +682,41 @@ def create_app(
         payload = _timeline_payload(task)
         payload["merged"] = merged
         return payload
+
+    @app.put("/api/tasks/{task_id}/segments/{segment_index}")
+    def replace_segment(task_id: str, segment_index: int, body: SegmentReplaceIn):
+        """人工替换一个生效时段：新的起止 + 完整结果区间列表，一次原子提交。
+
+        结果区间必须精确覆盖请求里的起止、按时间连续、每段至少 0.1 秒，
+        全部边界吸附到 0.1 秒网格；至少一个区间改变归属或外边界发生变化。
+        改一端时相邻时段共享的交接边界同步移动（重叠被一并消解），相邻段
+        被压到 0.1 秒后再退让则拒绝；首段起点与末段终点只改变覆盖范围。
+        校验失败不产生部分保存；成功时原子替换并返回刷新后的时间轴。
+        """
+        task = _require_task(manager, task_id)
+        raw = _load_diarization(task)
+        snapshot, state = _correction_snapshot(task, raw)
+        status = _correction_status(
+            task, snapshot, state, manager.workspace_busy(str(task.workspace_dir))
+        )
+        if not status["editable"]:
+            raise HTTPException(status_code=409, detail=status["locked_reason"])
+        try:
+            updated = corrections.apply_segment_replace(
+                raw.get("segments", []),
+                snapshot,
+                segment_index,
+                [r.model_dump() for r in body.results],
+                start=body.start,
+                end=body.end,
+                base_fingerprint=_diarization_fingerprint(raw),
+            )
+            corrections.write_corrections(Path(task.workspace_dir), updated)
+        except ValueError as e:
+            raise HTTPException(
+                status_code=_correction_write_status(e), detail=str(e)
+            ) from e
+        return _timeline_payload(task)
 
     @app.delete("/api/tasks/{task_id}/segments/{segment_index}")
     def delete_segment(task_id: str, segment_index: int):
