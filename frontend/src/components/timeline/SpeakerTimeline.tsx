@@ -10,6 +10,7 @@ import { SpeakerName } from "./SpeakerName";
 import { SpeakerSamples } from "./SpeakerSamples";
 import type {
   Playing,
+  SplitOutcome,
   SplitResult,
   Timeline,
   TimelineSegment,
@@ -35,7 +36,10 @@ export interface SpeakerTimelineProps {
   onRename: (label: string, name: string) => Promise<string | null | undefined>;
   onStoreVoiceprint: (label: string) => Promise<void>;
   voiceprintBusy: (label: string) => boolean;
-  onReassign: (segment: TimelineSegment, target: string) => Promise<boolean>;
+  onReassign: (
+    segment: TimelineSegment,
+    target: string,
+  ) => Promise<SplitOutcome>;
   onSplit: (
     segment: TimelineSegment,
     results: SplitResult[],

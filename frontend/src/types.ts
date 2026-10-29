@@ -97,6 +97,16 @@ export interface SplitResult {
   slot?: string;
 }
 
+// 切分面板保存的路由：结果区间只有 1 个 = 整段改派（走改派端点），
+// 2 个及以上 = 时段切分（走切分端点）。
+export type SplitSaveAction =
+  | { kind: "reassign"; target: string }
+  | { kind: "split"; results: SplitResult[] };
+
+export type SplitSavePlan =
+  | { ok: true; action: SplitSaveAction }
+  | { ok: false; error: string };
+
 /* ---------- 声纹库 (Voiceprint Library) 与声纹校验 (Voiceprint Check) ---------- */
 export interface VoiceprintSuggestion {
   type: "rename" | "merge" | "reassign";
@@ -183,18 +193,19 @@ export interface Playing {
 // 删除时段 / 放弃校正等只关心成败与错误文案的操作。
 export type MutationOutcome = { ok: boolean; detail: string | null };
 
-// 保存切分：成功时带回最新时间轴，供弹窗把选中段更新到保存后的首段。
+// 保存切分 / 整段改派：成功时带回最新时间轴，供弹窗把选中段更新到保存后的时段。
 export type SplitOutcome = MutationOutcome & { timeline?: Timeline };
 
 /* ---------- hooks 暴露给组件的回调束（签名 = 拆分前 App 内对应函数） ---------- */
 
 // 人工校正的三项段级写操作：改派、切分、时段删除，加上放弃全部校正。
+// 界面上改派与切分共用切分面板的保存动作（单区间=改派，多区间=切分）。
 export interface CorrectionActions {
   reassignSegment(
     task: Task,
     segment: TimelineSegment,
     target: string,
-  ): Promise<boolean>;
+  ): Promise<SplitOutcome>;
   splitSegment(
     task: Task,
     segment: TimelineSegment,

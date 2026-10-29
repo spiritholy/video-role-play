@@ -1,12 +1,9 @@
-// 选中时段操作面板：试听、整段改派、新建槽位、删除时段与保存切分。
+// 选中时段操作面板：试听、新建槽位、删除时段，保存动作按区间数路由——
+// 单区间（没有间隔线）改选说话人后保存=整段改派，多区间保存=时段切分。
 import { useEffect, useState } from "react";
 import type { MutableRefObject } from "react";
 import { fmtTime } from "../../lib/format";
-import {
-  splitPlayBounds,
-  toSplitResults,
-  validateSplitDraft,
-} from "../../lib/split";
+import { planSplitSave, splitPlayBounds } from "../../lib/split";
 import { useSplitDraft } from "../../hooks/useSplitDraft";
 import { SpeakerName } from "../timeline/SpeakerName";
 import { SplitIntervalList } from "./SplitIntervalList";
@@ -14,6 +11,7 @@ import { SplitTrack } from "./SplitTrack";
 import type {
   Playing,
   SplitInterval,
+  SplitOutcome,
   SplitResult,
   Timeline,
   TimelineSegment,
@@ -39,7 +37,10 @@ export interface SplitPanelProps {
   onDelete: (
     segment: TimelineSegment,
   ) => Promise<{ ok: boolean; detail: string | null }>;
-  onReassign: () => void;
+  onReassign: (
+    segment: TimelineSegment,
+    target: string,
+  ) => Promise<SplitOutcome>;
   onRename: (label: string, name: string) => Promise<string | null | undefined>;
   onSplit: (
     segment: TimelineSegment,
@@ -127,17 +128,22 @@ export function SplitPanel({
       : null;
 
   async function save() {
-    const problem = validateSplitDraft(intervals, targets, originalSpeaker);
-    if (problem) {
-      setError(problem);
+    const plan = planSplitSave(intervals, targets, originalSpeaker);
+    if (!plan.ok) {
+      setError(plan.error);
       return;
     }
-    const results = toSplitResults(intervals, targets);
     setSaving(true);
-    const outcome = await onSplit(segment, results);
+    const outcome =
+      plan.action.kind === "reassign"
+        ? await onReassign(segment, plan.action.target)
+        : await onSplit(segment, plan.action.results);
     setSaving(false);
     if (!outcome.ok) {
-      setError(outcome.detail ?? "保存切分失败");
+      setError(
+        outcome.detail ??
+          (plan.action.kind === "reassign" ? "保存改派失败" : "保存切分失败"),
+      );
       return;
     }
     if (outcome.timeline) {
@@ -199,19 +205,11 @@ export function SplitPanel({
         {playingThis && <span className="operation-panel-playing">试听中</span>}
       </div>
       <p className="operation-panel-hint">
-        点击拉宽时间轴添加切分间隔线，拖动微调位置，悬停间隔线可删除；试听始终播放整个选中时段（空格键），按 Delete 键删除该时段；点击说话人名字可改名。
+        点击拉宽时间轴添加切分间隔线，拖动微调位置，悬停间隔线可删除；未添加间隔线时，在下方改选说话人即为整段改派；试听始终播放整个选中时段（空格键），按 Delete 键删除该时段；点击说话人名字可改名。
       </p>
       <div className="operation-panel-actions">
         <button type="button" onClick={playWholeSegment}>
           试听整个选中时段
-        </button>
-        <button
-          type="button"
-          disabled={!editable}
-          title={editable ? "把整个选中时段改派给另一个说话人" : "任务运行中或校正已锁定"}
-          onClick={onReassign}
-        >
-          改派说话人
         </button>
         <button type="button" onClick={addSlot} disabled={!editable}>
           新建说话人槽位
@@ -224,7 +222,7 @@ export function SplitPanel({
             !editable
               ? "任务运行中或校正已锁定"
               : dirty
-                ? "有未保存的切分草稿，请先放弃草稿"
+                ? "有未保存的草稿（切分或改派），请先放弃草稿"
                 : "删除该时段：区间不再归属任何说话人"
           }
           onClick={() => void confirmDelete()}
@@ -265,7 +263,7 @@ export function SplitPanel({
           onClick={() => void save()}
           disabled={saving || !editable}
         >
-          {saving ? "保存中…" : "保存切分"}
+          {saving ? "保存中…" : intervals.length === 1 ? "保存改派" : "保存切分"}
         </button>
       </div>
     </div>

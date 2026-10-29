@@ -3,11 +3,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { orderedSegmentsOf } from "../../lib/segments";
 import { speakerColor } from "../../lib/speakers";
 import { DetailOverview } from "./DetailOverview";
-import { ReassignDialog } from "./ReassignDialog";
 import { SplitPanel } from "./SplitPanel";
 import type { PanelShortcuts } from "./SplitPanel";
 import type {
   Playing,
+  SplitOutcome,
   SplitResult,
   Timeline,
   TimelineSegment,
@@ -28,7 +28,10 @@ export interface DetailModalProps {
   onDelete: (
     segment: TimelineSegment,
   ) => Promise<{ ok: boolean; detail: string | null }>;
-  onReassign: (segment: TimelineSegment, target: string) => Promise<boolean>;
+  onReassign: (
+    segment: TimelineSegment,
+    target: string,
+  ) => Promise<SplitOutcome>;
   onRename: (label: string, name: string) => Promise<string | null | undefined>;
   onSplit: (
     segment: TimelineSegment,
@@ -58,8 +61,6 @@ export function DetailModal({
     segment: TimelineSegment;
   } | null>(initial);
   const [draftDirty, setDraftDirty] = useState(false);
-  const [reassigning, setReassigning] = useState<TimelineSegment | null>(null);
-  const [saving, setSaving] = useState(false);
   const shortcutRef = useRef<PanelShortcuts | null>(null);
 
   // 全片所有时段按时间排序，供 ← / → 键切换选中。
@@ -98,14 +99,16 @@ export function DetailModal({
     ? speakerColor(timeline.speakers, selectedSpeaker.label)
     : "#7a8699";
 
-  // 切分保存成功后保持弹窗打开：清空草稿标记，并把选中段更新为保存后
-  // 时间轴中「与原段 start 相同的首段」（切分/整段改说话人后该 start 不变）。
+  // 切分/改派保存成功后保持弹窗打开：清空草稿标记，并把选中段更新为保存后
+  // 时间轴中的同一段——优先按 index 定位（改派后 index 不变，切分后首子区间
+  // 继承 index），start 兜底（基础分离可能存在同 start 的重叠时段）。
   function handleSaved(updated: Timeline) {
     setDraftDirty(false);
     if (selected === null) return;
-    const same = orderedSegmentsOf(updated).find(
-      (item) => item.segment.start === selected.segment.start,
-    );
+    const items = orderedSegmentsOf(updated);
+    const same =
+      items.find((item) => item.segment.index === selected.segment.index) ??
+      items.find((item) => item.segment.start === selected.segment.start);
     if (same) {
       setSelected({ speaker: same.speaker, segment: same.segment });
     }
@@ -151,8 +154,8 @@ export function DetailModal({
         return;
       }
       if (event.key === " " || event.key === "Delete") {
-        // 改派对话框打开或长按重复时不响应；动作由 SplitPanel 注册，复用按钮的守卫与确认弹窗。
-        if (selected === null || reassigning !== null || event.repeat) return;
+        // 长按重复时不响应；动作由 SplitPanel 注册，复用按钮的守卫与确认弹窗。
+        if (selected === null || event.repeat) return;
         event.preventDefault();
         if (event.key === " ") shortcutRef.current?.play();
         else shortcutRef.current?.deleteSegment();
@@ -171,7 +174,7 @@ export function DetailModal({
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [confirmClose, handleSelect, orderedSegments, selected, reassigning]);
+  }, [confirmClose, handleSelect, orderedSegments, selected]);
 
   return (
     <div
@@ -230,27 +233,12 @@ export function DetailModal({
             playPos={playPos}
             onPlay={(seg) => onPlay(taskId, selected.speaker, seg)}
             onDelete={onDelete}
-            onReassign={() => setReassigning(selected.segment)}
+            onReassign={onReassign}
             onRename={onRename}
             onSplit={onSplit}
             onSaved={handleSaved}
             onDirtyChange={setDraftDirty}
             shortcutRef={shortcutRef}
-          />
-        )}
-        {reassigning && (
-          <ReassignDialog
-            segment={reassigning}
-            timeline={timeline}
-            names={names}
-            saving={saving}
-            onCancel={() => setReassigning(null)}
-            onSave={async (target) => {
-              setSaving(true);
-              const ok = await onReassign(reassigning, target);
-              setSaving(false);
-              if (ok) setReassigning(null);
-            }}
           />
         )}
       </div>

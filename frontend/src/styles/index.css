@@ -6,7 +6,7 @@
 @import "./workspace.css"; /* 工作区列表与占用统计 */
 @import "./speaker-badge.css"; /* 自动命名「自动」徽标 */
 @import "./voiceprint-library.css"; /* 人物声纹库面板 */
-@import "./correction.css"; /* 校正警告、时段包裹与改派对话框 */
+@import "./correction.css"; /* 校正警告与时段包裹 */
 @import "./voiceprint-check.css"; /* 按需声纹校验与建议列表 */
 @import "./detail-modal.css"; /* 校正详情弹窗、全片总览与放大镜 */
 @import "./operation-panel.css"; /* 选中时段操作面板 */

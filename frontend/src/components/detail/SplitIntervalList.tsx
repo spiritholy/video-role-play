@@ -25,7 +25,9 @@ export function SplitIntervalList({
   return (
     <div className="split-intervals">
       <div className="split-intervals-title">
-        结果区间（{intervals.length} 个）——默认继承原说话人，可改选现有说话人或新建槽位
+        {intervals.length === 1
+          ? "整段说话人（未添加间隔线，改选说话人即为整段改派）"
+          : `结果区间（${intervals.length} 个）——默认继承原说话人，可改选现有说话人或新建槽位`}
       </div>
       {intervals.map((iv, i) => (
         <div

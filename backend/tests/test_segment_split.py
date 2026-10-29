@@ -279,7 +279,7 @@ def test_单区间新建说话人_切分被拒绝_改派路径承接(client, tmp
 
 
 def test_不足零点一秒的时段经改派路径改说话人(tmp_path):
-    """移除单区间切分后，短时段整段改说话人的能力由改派对话框承接。"""
+    """移除单区间切分后，短时段整段改说话人的能力由改派端点承接（界面上是切分面板单区间保存）。"""
     video = make_video(tmp_path)
     turns = (
         SpeakerSegment("SPEAKER_00", 0.2, 0.25),
@@ -295,7 +295,7 @@ def test_不足零点一秒的时段经改派路径改说话人(tmp_path):
             [{"start": 0.2, "end": 0.25, "target": "SPEAKER_01"}],
         )
         assert resp.status_code == 422, resp.text
-        # 不足 0.1 秒的时段仍可通过改派对话框改说话人
+        # 不足 0.1 秒的时段仍可通过改派端点改说话人
         resp = client.put(
             f"/api/tasks/{task['id']}/segments/0/speaker",
             json={"target": "SPEAKER_01"},

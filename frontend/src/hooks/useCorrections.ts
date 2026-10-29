@@ -24,7 +24,7 @@ export interface Corrections {
     task: Task,
     segment: TimelineSegment,
     target: string,
-  ) => Promise<boolean>;
+  ) => Promise<SplitOutcome>;
   splitSegment: (
     task: Task,
     segment: TimelineSegment,
@@ -46,20 +46,21 @@ export function useCorrections(deps: {
   >({});
 
   const reassignSegment = useCallback(
-    async (task: Task, segment: TimelineSegment, target: string) => {
-      setCorrectionError((prev) => ({ ...prev, [task.id]: null }));
+    async (
+      task: Task,
+      segment: TimelineSegment,
+      target: string,
+    ): Promise<SplitOutcome> => {
       const result = await putSegmentSpeaker(task.id, segment.index, target);
       if (!result.ok) {
-        const message = errorMessage(result, "改派说话人失败");
-        setCorrectionError((prev) => ({ ...prev, [task.id]: message }));
-        return false;
+        return { ok: false, detail: errorMessage(result, "改派说话人失败") };
       }
       applyTimeline({
         taskId: task.id,
         workspaceKey: workspaceKey(task),
         timeline: result.data,
       });
-      return true;
+      return { ok: true, detail: null, timeline: result.data };
     },
     [applyTimeline],
   );
