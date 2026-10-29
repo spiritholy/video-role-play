@@ -1,4 +1,4 @@
-// 时段切分草稿状态机：间隔线、结果区间分配、草稿内新建槽位与指针拖拽。
+// 校正草稿状态机：间隔线、结果区间分配、草稿内新建槽位与指针拖拽。
 import {
   useEffect,
   useLayoutEffect,
@@ -15,7 +15,7 @@ import {
 } from "../lib/split";
 import type { TimelineSegment } from "../types";
 
-export function useSplitDraft({
+export function useCorrectionDraft({
   segment,
   originalSpeaker,
   editable,
@@ -227,5 +227,5 @@ export function useSplitDraft({
   };
 }
 
-// 切分草稿的全部状态与操作，供切分轨道与结果区间列表两个子组件共享。
-export type SplitDraft = ReturnType<typeof useSplitDraft>;
+// 校正草稿的全部状态与操作，供切分轨道与结果区间列表两个子组件共享。
+export type CorrectionDraft = ReturnType<typeof useCorrectionDraft>;

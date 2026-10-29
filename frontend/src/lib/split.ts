@@ -33,7 +33,7 @@ export function isNewSlotTarget(target: string | undefined): boolean {
 export const REASSIGN_NEEDS_CHANGE =
   "整段改派需要选择与当前说话人不同的说话人";
 
-export function validateSplitDraft(
+export function validateCorrectionDraft(
   intervals: SplitInterval[],
   targets: string[],
   originalSpeaker: string,
@@ -87,7 +87,7 @@ export function planSplitSave(
   targets: string[],
   originalSpeaker: string,
 ): SplitSavePlan {
-  const error = validateSplitDraft(intervals, targets, originalSpeaker);
+  const error = validateCorrectionDraft(intervals, targets, originalSpeaker);
   if (error) return { ok: false, error };
   if (intervals.length === 1) {
     return { ok: true, action: { kind: "reassign", target: toReassignTarget(targets) } };

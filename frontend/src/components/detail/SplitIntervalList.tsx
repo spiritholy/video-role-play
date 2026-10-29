@@ -1,11 +1,11 @@
 // 切分结果区间列表：逐个区间试听与分配说话人（现有说话人或草稿槽位）。
 import { fmtTime } from "../../lib/format";
 import { shownName } from "../../lib/speakers";
-import type { SplitDraft } from "../../hooks/useSplitDraft";
+import type { CorrectionDraft } from "../../hooks/useCorrectionDraft";
 import type { SplitInterval, Timeline, TimelineSegment } from "../../types";
 
 export interface SplitIntervalListProps {
-  draft: SplitDraft;
+  draft: CorrectionDraft;
   timeline: Timeline;
   names: Record<string, string>;
   editable: boolean;

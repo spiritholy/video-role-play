@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import type { MutableRefObject } from "react";
 import { fmtTime } from "../../lib/format";
 import { planSplitSave, splitPlayBounds } from "../../lib/split";
-import { useSplitDraft } from "../../hooks/useSplitDraft";
+import { useCorrectionDraft } from "../../hooks/useCorrectionDraft";
 import { SpeakerName } from "../timeline/SpeakerName";
 import { SplitIntervalList } from "./SplitIntervalList";
 import { SplitTrack } from "./SplitTrack";
@@ -70,7 +70,7 @@ export function SplitPanel({
   onDirtyChange,
   shortcutRef,
 }: SplitPanelProps) {
-  const draft = useSplitDraft({
+  const draft = useCorrectionDraft({
     segment,
     originalSpeaker,
     editable,
