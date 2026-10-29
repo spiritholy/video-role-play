@@ -1,4 +1,4 @@
-// 选中时段操作面板：试听、起止行内编辑、新建槽位、删除/合并时段。
+// 选中时段校正面板：试听、起止行内编辑、新建槽位、删除/合并时段。
 // 起止变更与间隔线共存于同一份校正草稿，保存经单一替换端点一次原子提交。
 import { useEffect, useState } from "react";
 import type { MutableRefObject } from "react";
@@ -7,15 +7,16 @@ import {
   clampBoundary,
   type BoundarySide,
 } from "../../lib/boundary";
+import { planCorrectionSave } from "../../lib/correction";
 import { fmtSeconds } from "../../lib/format";
 import { computeMergeChain } from "../../lib/merge";
 import { orderedSegmentsOf } from "../../lib/segments";
-import { planCorrectionSave, splitPlayBounds } from "../../lib/split";
+import { splitPlayBounds } from "../../lib/split";
 import { useCorrectionDraft } from "../../hooks/useCorrectionDraft";
 import { SpeakerName } from "../timeline/SpeakerName";
 import { BoundaryTimeEditor } from "./BoundaryTimeEditor";
-import { SplitIntervalList } from "./SplitIntervalList";
-import { SplitTrack } from "./SplitTrack";
+import { CorrectionIntervalList } from "./CorrectionIntervalList";
+import { CorrectionTrack } from "./CorrectionTrack";
 import type {
   CorrectionSaveBody,
   CorrectionSaveOutcome,
@@ -34,7 +35,7 @@ export interface PanelShortcuts {
   merge: () => void;
 }
 
-export interface SplitPanelProps {
+export interface CorrectionPanelProps {
   taskId: string;
   segment: TimelineSegment;
   originalSpeaker: string;
@@ -59,7 +60,7 @@ export interface SplitPanelProps {
   shortcutRef: MutableRefObject<PanelShortcuts | null>;
 }
 
-export function SplitPanel({
+export function CorrectionPanel({
   taskId,
   segment,
   originalSpeaker,
@@ -77,7 +78,7 @@ export function SplitPanel({
   onSaved,
   onDirtyChange,
   shortcutRef,
-}: SplitPanelProps) {
+}: CorrectionPanelProps) {
   const draft = useCorrectionDraft({
     segment,
     originalSpeaker,
@@ -356,14 +357,14 @@ export function SplitPanel({
           </button>
         )}
       </div>
-      <SplitTrack
+      <CorrectionTrack
         draft={draft}
         timeline={timeline}
         editable={editable}
         playBounds={playBounds}
         playheadPos={playheadPos}
       />
-      <SplitIntervalList
+      <CorrectionIntervalList
         draft={draft}
         timeline={timeline}
         names={names}
@@ -377,7 +378,7 @@ export function SplitPanel({
         </p>
       )}
       {error && <p className="error-text">{error}</p>}
-      <div className="split-panel-actions">
+      <div className="correction-panel-actions">
         <button
           type="button"
           className="primary"

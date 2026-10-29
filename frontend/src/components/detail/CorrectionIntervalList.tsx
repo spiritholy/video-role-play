@@ -1,10 +1,10 @@
-// 切分结果区间列表：逐个区间试听与分配说话人（现有说话人或草稿槽位）。
+// 校正结果区间列表：逐个区间试听与分配说话人（现有说话人或草稿槽位）。
 import { fmtTime } from "../../lib/format";
 import { shownName } from "../../lib/speakers";
 import type { CorrectionDraft } from "../../hooks/useCorrectionDraft";
 import type { SplitInterval, Timeline, TimelineSegment } from "../../types";
 
-export interface SplitIntervalListProps {
+export interface CorrectionIntervalListProps {
   draft: CorrectionDraft;
   timeline: Timeline;
   names: Record<string, string>;
@@ -13,18 +13,18 @@ export interface SplitIntervalListProps {
   isIntervalPlaying: (iv: SplitInterval) => boolean;
 }
 
-export function SplitIntervalList({
+export function CorrectionIntervalList({
   draft,
   timeline,
   names,
   editable,
   onPlay,
   isIntervalPlaying,
-}: SplitIntervalListProps) {
+}: CorrectionIntervalListProps) {
   const { intervals, targets, slots, setTargets, setError } = draft;
   return (
-    <div className="split-intervals">
-      <div className="split-intervals-title">
+    <div className="correction-intervals">
+      <div className="correction-intervals-title">
         {intervals.length === 1
           ? "整段说话人（未添加间隔线，改选说话人即为整段改派）"
           : `结果区间（${intervals.length} 个）——默认继承原说话人，可改选现有说话人或新建槽位`}
@@ -32,14 +32,14 @@ export function SplitIntervalList({
       {intervals.map((iv, i) => (
         <div
           key={iv.key}
-          className={`split-interval-row${isIntervalPlaying(iv) ? " playing" : ""}`}
+          className={`correction-interval-row${isIntervalPlaying(iv) ? " playing" : ""}`}
         >
-          <span className="split-interval-time">
+          <span className="correction-interval-time">
             {fmtTime(iv.start)} – {fmtTime(iv.end)}
           </span>
           <button
             type="button"
-            className="split-interval-play"
+            className="correction-interval-play"
             onClick={() => onPlay({ start: iv.start, end: iv.end })}
           >
             {isIntervalPlaying(iv) ? "试听中" : "试听"}

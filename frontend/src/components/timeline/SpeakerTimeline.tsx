@@ -87,6 +87,8 @@ export function SpeakerTimeline({
       {samplesHint && <p className="timeline-hint">{samplesHint}</p>}
       {correction.message && <p className="correction-warning">{correction.message}</p>}
       {correction.locked_reason &&
+        // none 的锁定原因与 message 同文（未迁移工作区），只渲染一次
+        correction.state !== "none" &&
         correction.state !== "invalidated" &&
         correction.state !== "needs_migration" && (
           <p className="correction-warning">{correction.locked_reason}</p>
@@ -98,7 +100,13 @@ export function SpeakerTimeline({
           <button
             type="button"
             onClick={() => onDiscard()}
-            disabled={correction.state !== "invalidated" && !correction.editable}
+            // 作废与未迁移校正都允许放弃（各有一条待放弃的快照）；
+            // 其余状态按是否可编辑判断。
+            disabled={
+              correction.state !== "invalidated" &&
+              correction.state !== "needs_migration" &&
+              !correction.editable
+            }
           >
             {correction.state === "invalidated"
               ? "放弃作废校正"

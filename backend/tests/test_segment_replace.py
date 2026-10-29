@@ -1,5 +1,5 @@
-"""替换时段 API 闭环：原子替换、相邻联动、重叠消解、压到 0.1 秒拒绝、
-首末段无联动、纯边界调整、无变化拒绝与网格吸附。"""
+"""替换时段 API 闭环：原子替换、相邻联动、重叠消解（含嵌套包含的拆分）、
+压到 0.1 秒拒绝、首末段无联动、纯边界调整、无变化拒绝与网格吸附。"""
 
 import json
 from pathlib import Path
@@ -127,6 +127,61 @@ def test_基础分离遗留的重叠时段被调整消解(tmp_path):
         assert segment_by_index(body, 1)[1] == {"start": 1.1, "end": 1.5, "index": 1}
         segments = all_segments(body)
         assert all(a["end"] <= b["start"] for a, b in zip(segments, segments[1:]))
+
+
+NESTED = (
+    SpeakerSegment("SPEAKER_00", 0.0, 10.0),
+    SpeakerSegment("SPEAKER_01", 2.0, 6.0),
+)
+
+
+def test_嵌套重叠_调整起点把外层段拆成两段且索引不变(tmp_path):
+    """邻居跨过整个新段（嵌套包含）：拆成左右两段，右段追加到列表末尾。
+
+    原有时段不重排、索引不变——前端保存后按 index 重新定位依赖这一点。
+    """
+    video = make_video(tmp_path, duration=12)
+    with make_client(tmp_path, diarizer=CannedDiarizer(turns=NESTED)) as client:
+        task = run_to_analysis(client, video)
+        resp = replace(
+            client,
+            task["id"],
+            1,
+            [{"start": 3.0, "end": 6.0, "target": "SPEAKER_01"}],
+            start=3.0,
+            end=6.0,
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        # 被拆的外层段左半段留在原索引，选中段索引不变
+        assert segment_by_index(body, 0)[0]["label"] == "SPEAKER_00"
+        assert segment_by_index(body, 0)[1] == {"start": 0.0, "end": 3.0, "index": 0}
+        assert segment_by_index(body, 1)[0]["label"] == "SPEAKER_01"
+        assert segment_by_index(body, 1)[1] == {"start": 3.0, "end": 6.0, "index": 1}
+        # 右半段追加在末尾，保留原说话人
+        assert segment_by_index(body, 2)[0]["label"] == "SPEAKER_00"
+        assert segment_by_index(body, 2)[1] == {"start": 6.0, "end": 10.0, "index": 2}
+        segments = all_segments(body)
+        assert all(a["end"] <= b["start"] for a, b in zip(segments, segments[1:]))
+
+
+def test_嵌套重叠_同时改起止消解两侧重叠(tmp_path):
+    video = make_video(tmp_path, duration=12)
+    with make_client(tmp_path, diarizer=CannedDiarizer(turns=NESTED)) as client:
+        task = run_to_analysis(client, video)
+        resp = replace(
+            client,
+            task["id"],
+            1,
+            [{"start": 3.0, "end": 5.0, "target": "SPEAKER_01"}],
+            start=3.0,
+            end=5.0,
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert segment_by_index(body, 0)[1] == {"start": 0.0, "end": 3.0, "index": 0}
+        assert segment_by_index(body, 1)[1] == {"start": 3.0, "end": 5.0, "index": 1}
+        assert segment_by_index(body, 2)[1] == {"start": 5.0, "end": 10.0, "index": 2}
 
 
 def test_相邻时段压到零点一秒后再退让被拒且不产生保存(tmp_path):

@@ -7,9 +7,14 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { boundaryChanged, clampBoundary, type BoundarySide } from "../lib/boundary";
 import {
-  MIN_SPLIT_SECONDS,
+  applyBoundaryCommit,
+  boundaryChanged,
+  clampBoundary,
+  type BoundarySide,
+} from "../lib/boundary";
+import {
+  MIN_SEGMENT_SECONDS,
   SPLIT_EPS,
   isNewSlotTarget,
   splitIntervals,
@@ -86,7 +91,7 @@ export function useCorrectionDraft({
     const next = [...markers, time].sort((a, b) => a - b);
     const points = [start, ...next, end];
     for (let i = 1; i < points.length - 1; i++) {
-      if (points[i] - points[i - 1] < MIN_SPLIT_SECONDS - SPLIT_EPS) {
+      if (points[i] - points[i - 1] < MIN_SEGMENT_SECONDS - SPLIT_EPS) {
         setError("间隔线间距不足 0.1 秒，无法在该位置添加");
         return;
       }
@@ -125,12 +130,15 @@ export function useCorrectionDraft({
   }
 
   // 边界调整落在草稿上：夹取到合法位置（不越过最内侧间隔线、不产生
-  // end < start 的结果区间），并吸附到 0.1 秒网格。
+  // end < start 的结果区间），并吸附到 0.1 秒网格。原样确认（显示值不变）
+  // 时写回原段边界的精确值，不得借夹取把原本精确的边界改成网格值。
   function setBoundary(side: BoundarySide, value: number) {
     if (!editable) return;
+    const original = side === "start" ? segment.start : segment.end;
     const clamped = clampBoundary(side, value, { start, end, markers });
-    if (side === "start") setStart(clamped);
-    else setEnd(clamped);
+    const committed = applyBoundaryCommit(original, clamped);
+    if (side === "start") setStart(committed);
+    else setEnd(committed);
     setError(null);
   }
 
@@ -144,7 +152,7 @@ export function useCorrectionDraft({
   function markerBounds(index: number): { lower: number; upper: number } {
     const prev = index > 0 ? markers[index - 1] : start;
     const nextBound = index < markers.length - 1 ? markers[index + 1] : end;
-    return { lower: prev + MIN_SPLIT_SECONDS, upper: nextBound - MIN_SPLIT_SECONDS };
+    return { lower: prev + MIN_SEGMENT_SECONDS, upper: nextBound - MIN_SEGMENT_SECONDS };
   }
 
   function onMarkerPointerDown(

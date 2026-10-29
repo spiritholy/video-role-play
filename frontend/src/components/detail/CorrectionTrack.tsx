@@ -5,7 +5,7 @@ import { speakerColor } from "../../lib/speakers";
 import type { CorrectionDraft } from "../../hooks/useCorrectionDraft";
 import type { Timeline } from "../../types";
 
-export interface SplitTrackProps {
+export interface CorrectionTrackProps {
   draft: CorrectionDraft;
   timeline: Timeline;
   editable: boolean;
@@ -13,13 +13,13 @@ export interface SplitTrackProps {
   playheadPos: number | null;
 }
 
-export function SplitTrack({
+export function CorrectionTrack({
   draft,
   timeline,
   editable,
   playBounds,
   playheadPos,
-}: SplitTrackProps) {
+}: CorrectionTrackProps) {
   const {
     start,
     end,
@@ -41,9 +41,9 @@ export function SplitTrack({
     targetLabel,
   } = draft;
   return (
-    <div className="split-track">
+    <div className="correction-track">
       <div
-        className="split-track-canvas"
+        className="correction-track-canvas"
         ref={trackRef}
         onPointerDown={() => {
           dragGuard.current = false;
@@ -59,7 +59,7 @@ export function SplitTrack({
           return (
             <div
               key={iv.key}
-              className="split-interval"
+              className="correction-interval"
               style={{
                 left: pct(iv.start),
                 width: durPct(iv.end - iv.start),
@@ -72,7 +72,7 @@ export function SplitTrack({
         {markers.map((m, index) => (
           <div
             key={`m${index}`}
-            className="split-marker"
+            className="correction-marker"
             style={{ left: markerLeft(m) }}
             onPointerDown={(e) => onMarkerPointerDown(e, index)}
             onPointerMove={(e) => onMarkerPointerMove(e, index)}
@@ -80,11 +80,11 @@ export function SplitTrack({
             onMouseEnter={() => setHovered(index)}
             onMouseLeave={() => setHovered((h) => (h === index ? null : h))}
           >
-            <div className="split-marker-line" />
+            <div className="correction-marker-line" />
             {hovered === index && editable && (
               <button
                 type="button"
-                className="split-marker-delete"
+                className="correction-marker-delete"
                 title="删除此间隔线"
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
@@ -98,12 +98,12 @@ export function SplitTrack({
           </div>
         ))}
         {playheadPos !== null && playBounds !== null && (
-          <div className="split-playhead" style={{ left: pct(playheadPos) }}>
-            <span className="split-playhead-time">{fmtTime(playheadPos)}</span>
+          <div className="correction-playhead" style={{ left: pct(playheadPos) }}>
+            <span className="correction-playhead-time">{fmtTime(playheadPos)}</span>
           </div>
         )}
       </div>
-      <div className="split-axis">
+      <div className="correction-axis">
         <span>{fmtTime(start)}</span>
         <span>{fmtTime(end)}</span>
       </div>

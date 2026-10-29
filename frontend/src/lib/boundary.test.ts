@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyBoundaryCommit,
   boundaryChanged,
   boundaryConsequence,
   boundaryDirty,
@@ -67,6 +68,21 @@ describe("clampBoundary", () => {
   it("提交时吸附到网格，夹取后仍是网格值", () => {
     expect(clampBoundary("start", 0.56, { start: 0.2, end: 1.8, markers: [] })).toBe(0.6);
     expect(clampBoundary("end", 1.84, { start: 0.2, end: 1.8, markers: [] })).toBe(1.8);
+  });
+});
+
+describe("applyBoundaryCommit", () => {
+  it("夹取值与原显示值相同时写回原边界的精确值", () => {
+    // 原边界 off-grid，但显示值仍是 1.2：原样确认不得被网格值覆盖
+    expect(applyBoundaryCommit(1.2385398981324278, 1.2)).toBe(
+      1.2385398981324278,
+    );
+    expect(applyBoundaryCommit(2, 2)).toBe(2);
+  });
+
+  it("显示值变化时写回夹取后的网格值", () => {
+    expect(applyBoundaryCommit(1.2, 1.3)).toBe(1.3);
+    expect(applyBoundaryCommit(1.2385398981324278, 1.3)).toBe(1.3);
   });
 });
 
@@ -155,6 +171,44 @@ describe("boundaryConsequence", () => {
     expect(result.rejected).toBe(false);
     expect(result.message).toBe(
       "该起点前没有相邻时段：片头留白将从 1.0s 变为 0.5s",
+    );
+  });
+
+  it("中段起始与前一时刻隔开空隙时说明间隙变化", () => {
+    const gapped = [
+      seg("SPEAKER_01", 0.5, 1.0, 0),
+      seg("SPEAKER_00", 1.2, 2.0, 1),
+    ];
+    const result = boundaryConsequence({
+      side: "start",
+      value: 1.1,
+      start: 1.2,
+      end: 2.0,
+      duration: 10,
+      items: gapped,
+      names: { SPEAKER_01: "男主" },
+    });
+    expect(result.rejected).toBe(false);
+    expect(result.message).toBe("与前一时段之间的间隙将从 0.2s 变为 0.1s");
+  });
+
+  it("邻居跨过整个新段时提示将把该段拆分为两段", () => {
+    const nested = [
+      seg("SPEAKER_00", 0.0, 10.0, 0),
+      seg("SPEAKER_01", 2.0, 6.0, 1),
+    ];
+    const result = boundaryConsequence({
+      side: "start",
+      value: 3.0,
+      start: 2.0,
+      end: 6.0,
+      duration: 10,
+      items: nested,
+      names: noNames,
+    });
+    expect(result.rejected).toBe(false);
+    expect(result.message).toBe(
+      "将把 SPEAKER_00 的 0.0s–10.0s 段拆分为两段，以消解这里遗留的重叠",
     );
   });
 

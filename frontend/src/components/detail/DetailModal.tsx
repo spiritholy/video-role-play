@@ -3,8 +3,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { orderedSegmentsOf } from "../../lib/segments";
 import { speakerColor } from "../../lib/speakers";
 import { DetailOverview } from "./DetailOverview";
-import { SplitPanel } from "./SplitPanel";
-import type { PanelShortcuts } from "./SplitPanel";
+import { CorrectionPanel } from "./CorrectionPanel";
+import type { PanelShortcuts } from "./CorrectionPanel";
 import type {
   CorrectionSaveBody,
   CorrectionSaveOutcome,
@@ -177,7 +177,7 @@ export function DetailModal({
         return;
       }
       if (event.key === " " || event.key === "Delete") {
-        // 长按重复时不响应；动作由 SplitPanel 注册，复用按钮的守卫与确认弹窗。
+        // 长按重复时不响应；动作由 CorrectionPanel 注册，复用按钮的守卫与确认弹窗。
         if (selected === null || event.repeat) return;
         event.preventDefault();
         if (event.key === " ") shortcutRef.current?.play();
@@ -258,7 +258,7 @@ export function DetailModal({
             </p>
           </div>
         ) : (
-          <SplitPanel
+          <CorrectionPanel
             key={`${selected.speaker}:${selected.segment.index}:${selected.segment.start}:${selected.segment.end}`}
             taskId={taskId}
             segment={selected.segment}

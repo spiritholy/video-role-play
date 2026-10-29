@@ -213,6 +213,24 @@ def _correction_status(
             "editable": False,
             "locked_reason": "校正快照需要迁移，请先运行迁移脚本",
         }
+    if state == "none" and migration.workspace_needs_migration(
+        Path(task.workspace_dir)
+    ):
+        # 没有校正快照、但分离产物仍是旧精度：编辑会基于 off-grid 边界生成
+        # 校正快照，故锁定。状态仍保持 none——没有快照可放弃，界面不应出现
+        # 「放弃未迁移校正」按钮；迁移对齐网格后自动恢复可编辑。
+        reason = (
+            "工作区的说话人分离产物尚未对齐 0.1 秒时间网格："
+            "请运行 scripts/migrate_time_grid.py 迁移到 0.1 秒时间网格；"
+            "迁移完成前无法编辑校正"
+        )
+        return {
+            "state": state,
+            "revision": int((snapshot or {}).get("revision") or 0),
+            "message": reason,
+            "editable": False,
+            "locked_reason": reason,
+        }
     return {
         "state": state,
         "revision": int((snapshot or {}).get("revision") or 0),
