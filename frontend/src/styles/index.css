@@ -10,4 +10,4 @@
 @import "./voiceprint-check.css"; /* 按需声纹校验与建议列表 */
 @import "./detail-modal.css"; /* 校正详情弹窗、全片总览与放大镜 */
 @import "./operation-panel.css"; /* 选中时段操作面板 */
-@import "./split-panel.css"; /* 时段切分面板：间隔线与结果区间 */
+@import "./correction-panel.css"; /* 校正面板：间隔线与结果区间 */

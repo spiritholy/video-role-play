@@ -254,7 +254,7 @@ export interface CheckActions {
   isDecisionBusy(task: Task, index: number): boolean;
 }
 
-// 时段试听的当前状态与触发入口（播放头绝对秒供切分面板绘制）。
+// 时段试听的当前状态与触发入口（播放头绝对秒供校正面板绘制）。
 export interface PlaybackApi {
   playing: Playing | null;
   playPos: number | null;

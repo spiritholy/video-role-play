@@ -1,10 +1,11 @@
 // 时段合并 (Segment Merge) 的贪婪链计算。确认弹窗必须在用户点确认之前
 // 显示段数、总跨度与纳入的间隙秒数，因此链条在浏览器端完成。
-import type { TimelineSegment } from "../types";
+import type { MergedSegment, TimelineSegment } from "../types";
 
 // 单间隙与一次合并累计纳入间隙的双重上限（秒），与后端校验一致。
 export const MERGE_MAX_GAP_SECONDS = 3;
-const MERGE_EPS = 1e-9;
+// 间隙比较容差，与后端 corrections._MERGE_GAP_TOLERANCE 一致；两端必须同步。
+const MERGE_EPS = 1e-6;
 
 export interface MergeItem {
   speaker: string;
@@ -30,12 +31,7 @@ export interface MergeChain {
   end: number;
   span: number;
   gapSeconds: number;
-  merged: {
-    speaker: string;
-    start: number;
-    end: number;
-    index: number;
-  };
+  merged: MergedSegment;
   steps: MergeStep[];
   stops: { left: MergeStopReason | null; right: MergeStopReason | null };
 }
