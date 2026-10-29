@@ -62,6 +62,7 @@ export function TaskTimelineSection({
         playPos={playback.playPos}
         onPlay={playback.playSegment}
         onDelete={(segment) => corrections.deleteSegment(task, segment)}
+        onMerge={(segment) => corrections.mergeSegment(task, segment)}
         onRename={(label, name) => naming.renameSpeaker(task, label, name)}
         onStoreVoiceprint={(label) => naming.storeVoiceprint(task, label)}
         voiceprintBusy={(rowLabel) => naming.isVoiceprintBusy(task, rowLabel)}

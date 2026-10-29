@@ -1,7 +1,7 @@
 // 人工校正 (Manual Correction) 的写接口：改派、时段切分、时段删除、放弃全部
 // 校正，以及说话人命名。成功时一律返回校正后的最新时间轴。
 import { request, jsonInit, type ApiResult } from "./client";
-import type { SplitResult, Timeline } from "../types";
+import type { MergeResponse, SplitResult, Timeline } from "../types";
 
 export interface SpeakerNameResult {
   label: string;
@@ -27,6 +27,16 @@ export function putSegmentSplit(
   return request<Timeline>(
     `/api/tasks/${taskId}/segments/${index}/split`,
     jsonInit("PUT", { results }),
+  );
+}
+
+export function postSegmentMerge(
+  taskId: string,
+  index: number,
+): Promise<ApiResult<MergeResponse>> {
+  return request<MergeResponse>(
+    `/api/tasks/${taskId}/segments/${index}/merge`,
+    { method: "POST" },
   );
 }
 

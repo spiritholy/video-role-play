@@ -4,12 +4,14 @@ import { useCallback, useState } from "react";
 import { errorMessage } from "../api/client";
 import {
   deleteCorrections,
+  postSegmentMerge,
   putSegmentSpeaker,
   putSegmentSplit,
   removeSegment,
 } from "../api/corrections";
 import { workspaceKey } from "../lib/workspace";
 import type {
+  MergeOutcome,
   MutationOutcome,
   SplitOutcome,
   SplitResult,
@@ -34,6 +36,10 @@ export interface Corrections {
     task: Task,
     segment: TimelineSegment,
   ) => Promise<MutationOutcome>;
+  mergeSegment: (
+    task: Task,
+    segment: TimelineSegment,
+  ) => Promise<MergeOutcome>;
   discardCorrections: (task: Task) => Promise<void>;
 }
 
@@ -107,6 +113,29 @@ export function useCorrections(deps: {
     [applyTimeline],
   );
 
+  const mergeSegment = useCallback(
+    async (
+      task: Task,
+      segment: TimelineSegment,
+    ): Promise<MergeOutcome> => {
+      setCorrectionError((prev) => ({ ...prev, [task.id]: null }));
+      const result = await postSegmentMerge(task.id, segment.index);
+      if (!result.ok) {
+        const detail = errorMessage(result, "合并时段失败");
+        setCorrectionError((prev) => ({ ...prev, [task.id]: detail }));
+        return { ok: false, detail };
+      }
+      applyTimeline({
+        taskId: task.id,
+        workspaceKey: workspaceKey(task),
+        timeline: result.data,
+      });
+      // 段数减少会让索引前移：把后端回传的新 index 一并交给弹窗重定位。
+      return { ok: true, detail: null, timeline: result.data, merged: result.data.merged };
+    },
+    [applyTimeline],
+  );
+
   const discardCorrections = useCallback(
     async (task: Task) => {
       setCorrectionError((prev) => ({ ...prev, [task.id]: null }));
@@ -130,6 +159,7 @@ export function useCorrections(deps: {
     reassignSegment,
     splitSegment,
     deleteSegment,
+    mergeSegment,
     discardCorrections,
   };
 }

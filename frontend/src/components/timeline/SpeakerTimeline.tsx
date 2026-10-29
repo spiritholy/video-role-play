@@ -9,6 +9,7 @@ import { SegmentTrack } from "./SegmentTrack";
 import { SpeakerName } from "./SpeakerName";
 import { SpeakerSamples } from "./SpeakerSamples";
 import type {
+  MergeOutcome,
   Playing,
   SplitOutcome,
   SplitResult,
@@ -33,6 +34,7 @@ export interface SpeakerTimelineProps {
   onDelete: (
     segment: TimelineSegment,
   ) => Promise<{ ok: boolean; detail: string | null }>;
+  onMerge: (segment: TimelineSegment) => Promise<MergeOutcome>;
   onRename: (label: string, name: string) => Promise<string | null | undefined>;
   onStoreVoiceprint: (label: string) => Promise<void>;
   voiceprintBusy: (label: string) => boolean;
@@ -58,6 +60,7 @@ export function SpeakerTimeline({
   playPos,
   onPlay,
   onDelete,
+  onMerge,
   onRename,
   onStoreVoiceprint,
   voiceprintBusy,
@@ -172,6 +175,7 @@ export function SpeakerTimeline({
           editable={correction.editable}
           onPlay={onPlay}
           onDelete={onDelete}
+          onMerge={onMerge}
           onReassign={onReassign}
           onRename={onRename}
           onSplit={onSplit}

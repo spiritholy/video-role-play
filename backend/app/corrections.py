@@ -15,7 +15,7 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .timegrid import GRID_SECONDS, GRID_TOLERANCE
+from .timegrid import GRID_SECONDS, GRID_TOLERANCE, round_to_grid
 
 _CORRECTIONS = "corrections.json"
 CORRECTIONS_VERSION = 1
@@ -26,6 +26,9 @@ MIN_SEGMENT_SECONDS = 1e-6
 MIN_SPLIT_SECONDS = GRID_SECONDS
 # 切分结果区间时间比较容差：拖动/换算产生的浮点误差在此范围内视为连续覆盖。
 _SPLIT_TOLERANCE = 1e-6
+# 时段合并的双重上限：单个间隙与一次合并累计纳入的间隙都不超过 3 秒。
+MERGE_MAX_GAP_SECONDS = 3.0
+_MERGE_GAP_TOLERANCE = 1e-6
 # 新建说话人槽位的 API 协议标记；配合 slot 槽位标识把多个区间映射到同一标签。
 _NEW_SLOT_TOKEN = "__new__"
 
@@ -338,6 +341,124 @@ def apply_segment_delete(
         "revision": int((snapshot or {}).get("revision") or 0) + 1,
         "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
+
+
+def apply_segment_merge(
+    base_segments: list[dict],
+    snapshot: dict | None,
+    segment_index: int,
+    base_fingerprint: str | None = None,
+) -> tuple[dict, dict]:
+    """从选中段向两侧贪婪收拢同说话人连续邻居，返回 (新快照, 合并结果定位)。
+
+    每一步优先扩展到间隙更小的一侧；单个间隙或累计纳入间隙超过 3 秒时
+    在该侧截断；相邻时段属于其他说话人时在该侧停下，绝不吞并他人区间。
+    结果区间为收拢后的起止，间隙一并纳入。合并改变段数、索引前移，故
+    同时返回新快照中合并后时段的 index/speaker/start/end 供前端重定位。
+    没有可合并的同说话人邻居时抛 ValueError，调用方映射为 4xx。函数是
+    纯函数，调用方负责持久化。
+    """
+    if snapshot_state(base_segments, snapshot, base_fingerprint) != "active":
+        snapshot = None  # 无效快照不继承修订号或历史新建说话人
+    current = _effective_snapshot_segments(base_segments, snapshot, base_fingerprint)
+    if not isinstance(segment_index, int) or not 0 <= segment_index < len(current):
+        raise ValueError("说话人时段不存在")
+    selected = current[segment_index]
+    speaker = selected["speaker"]
+
+    # 时间序上的邻居才是收拢对象；快照本身保持原列表顺序以便跨任务定位。
+    # 排序键与前端的 orderedSegmentsOf 一致（起点、终点、原顺序），避免
+    # 同起点时段在确认弹窗与实际执行之间产生分歧。
+    order = sorted(
+        range(len(current)),
+        key=lambda i: (current[i]["start"], current[i]["end"], i),
+    )
+    position = order.index(segment_index)
+    lo = hi = position
+    start = round_to_grid(selected["start"])
+    end = round_to_grid(selected["end"])
+    gap_seconds = 0.0
+    left_reason: str | None = None
+    right_reason: str | None = None
+
+    while True:
+        left_gap: float | None = None
+        right_gap: float | None = None
+        if lo > 0:
+            neighbor = current[order[lo - 1]]
+            if neighbor["speaker"] != speaker:
+                left_reason = "other-speaker"
+            else:
+                gap = max(0.0, start - round_to_grid(neighbor["end"]))
+                if gap > MERGE_MAX_GAP_SECONDS + _MERGE_GAP_TOLERANCE:
+                    left_reason = "gap-over-limit"
+                elif (
+                    gap_seconds + gap
+                    > MERGE_MAX_GAP_SECONDS + _MERGE_GAP_TOLERANCE
+                ):
+                    left_reason = "budget-exhausted"
+                else:
+                    left_gap = gap
+        if hi < len(order) - 1:
+            neighbor = current[order[hi + 1]]
+            if neighbor["speaker"] != speaker:
+                right_reason = "other-speaker"
+            else:
+                gap = max(0.0, round_to_grid(neighbor["start"]) - end)
+                if gap > MERGE_MAX_GAP_SECONDS + _MERGE_GAP_TOLERANCE:
+                    right_reason = "gap-over-limit"
+                elif (
+                    gap_seconds + gap
+                    > MERGE_MAX_GAP_SECONDS + _MERGE_GAP_TOLERANCE
+                ):
+                    right_reason = "budget-exhausted"
+                else:
+                    right_gap = gap
+        if left_gap is None and right_gap is None:
+            break
+        if left_gap is not None and (
+            right_gap is None or left_gap <= right_gap
+        ):
+            neighbor = current[order[lo - 1]]
+            lo -= 1
+            start = min(start, round_to_grid(neighbor["start"]))
+            end = max(end, round_to_grid(neighbor["end"]))
+            gap_seconds += left_gap
+        else:
+            neighbor = current[order[hi + 1]]
+            hi += 1
+            start = min(start, round_to_grid(neighbor["start"]))
+            end = max(end, round_to_grid(neighbor["end"]))
+            gap_seconds += right_gap or 0.0
+
+    if hi - lo + 1 < 2:
+        if left_reason == "gap-over-limit" or right_reason == "gap-over-limit":
+            raise ValueError("同说话人相邻时段的间隙超过 3 秒，无法合并")
+        raise ValueError("没有可合并的同说话人相邻时段")
+
+    chain = {order[p] for p in range(lo, hi + 1)}
+    insert_at = min(chain)
+    segments = [dict(s) for i, s in enumerate(current) if i not in chain]
+    segments.insert(
+        insert_at,
+        {"speaker": speaker, "start": start, "end": end},
+    )
+    if _valid_segments(segments) is None:
+        # 护栏：不写一份写入即作废的快照；调用方把 ValueError 映射为 4xx。
+        raise ValueError("合并失败：无法生成有效校正快照")
+    merged = {"speaker": speaker, "start": start, "end": end, "index": insert_at}
+    return (
+        {
+            "version": CORRECTIONS_VERSION,
+            "base_fingerprint": base_fingerprint
+            or diarization_fingerprint(base_segments),
+            "segments": segments,
+            "created_labels": list((snapshot or {}).get("created_labels") or []),
+            "revision": int((snapshot or {}).get("revision") or 0) + 1,
+            "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        },
+        merged,
+    )
 
 
 def _suggestion_snapshot_payload(

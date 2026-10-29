@@ -3,12 +3,16 @@
 import { useEffect, useState } from "react";
 import type { MutableRefObject } from "react";
 import { fmtSeconds } from "../../lib/format";
+import { computeMergeChain } from "../../lib/merge";
+import { orderedSegmentsOf } from "../../lib/segments";
 import { planSplitSave, splitPlayBounds } from "../../lib/split";
 import { useCorrectionDraft } from "../../hooks/useCorrectionDraft";
 import { SpeakerName } from "../timeline/SpeakerName";
 import { SplitIntervalList } from "./SplitIntervalList";
 import { SplitTrack } from "./SplitTrack";
 import type {
+  MergeOutcome,
+  MergedSegment,
   Playing,
   SplitInterval,
   SplitOutcome,
@@ -21,6 +25,7 @@ import type {
 export interface PanelShortcuts {
   play: () => void;
   deleteSegment: () => void;
+  merge: () => void;
 }
 
 export interface SplitPanelProps {
@@ -37,6 +42,7 @@ export interface SplitPanelProps {
   onDelete: (
     segment: TimelineSegment,
   ) => Promise<{ ok: boolean; detail: string | null }>;
+  onMerge: (segment: TimelineSegment) => Promise<MergeOutcome>;
   onReassign: (
     segment: TimelineSegment,
     target: string,
@@ -46,7 +52,7 @@ export interface SplitPanelProps {
     segment: TimelineSegment,
     results: SplitResult[],
   ) => Promise<{ ok: boolean; detail: string | null; timeline?: Timeline }>;
-  onSaved: (timeline: Timeline) => void;
+  onSaved: (timeline: Timeline, merged?: MergedSegment) => void;
   onDirtyChange: (dirty: boolean) => void;
   shortcutRef: MutableRefObject<PanelShortcuts | null>;
 }
@@ -63,6 +69,7 @@ export function SplitPanel({
   playPos,
   onPlay,
   onDelete,
+  onMerge,
   onReassign,
   onRename,
   onSplit,
@@ -173,6 +180,39 @@ export function SplitPanel({
     // 删除成功后保持弹窗打开：选中时段由 DetailModal 依新时间轴自动切换。
   }
 
+  // 合并链在浏览器端算好，确认弹窗才能在执行前披露段数/跨度/纳入间隙。
+  async function confirmMerge() {
+    if (!editable || dirty || saving) return;
+    const plan = computeMergeChain(orderedSegmentsOf(timeline), {
+      speaker: originalSpeaker,
+      segment,
+    });
+    if (!plan.ok) {
+      setError(plan.reason);
+      return;
+    }
+    const message =
+      `将合并 ${plan.count} 个时段为 1 个：合并后总跨度 ${fmtSeconds(plan.span)}s，` +
+      `纳入间隙 ${fmtSeconds(plan.gapSeconds)}s。` +
+      "\n\n纳入的间隙会出现在擦除掩码中（原本不擦除，重新擦除时会被一并擦掉）。" +
+      "\n\n合并不可单独撤销，只能通过「放弃全部校正」恢复。是否继续？";
+    if (!window.confirm(message)) {
+      return;
+    }
+    setSaving(true);
+    const outcome = await onMerge(segment);
+    setSaving(false);
+    if (!outcome.ok) {
+      setError(outcome.detail ?? "合并时段失败");
+      return;
+    }
+    setError(null);
+    if (outcome.timeline) {
+      // 段数减少、索引前移：按后端回传的合并后时段定位，弹窗保持打开。
+      onSaved(outcome.timeline, outcome.merged);
+    }
+  }
+
   function playWholeSegment() {
     onPlay({ start, end });
   }
@@ -182,6 +222,7 @@ export function SplitPanel({
     shortcutRef.current = {
       play: playWholeSegment,
       deleteSegment: () => void confirmDelete(),
+      merge: () => void confirmMerge(),
     };
     return () => {
       shortcutRef.current = null;
@@ -205,7 +246,7 @@ export function SplitPanel({
         {playingThis && <span className="operation-panel-playing">试听中</span>}
       </div>
       <p className="operation-panel-hint">
-        点击拉宽时间轴添加切分间隔线，拖动微调位置，悬停间隔线可删除；未添加间隔线时，在下方改选说话人即为整段改派；试听始终播放整个选中时段（空格键），按 Delete 键删除该时段；点击说话人名字可改名。
+        点击拉宽时间轴添加切分间隔线，拖动微调位置，悬停间隔线可删除；未添加间隔线时，在下方改选说话人即为整段改派；试听始终播放整个选中时段（空格键），按 Delete 键删除该时段，按 M 键合并同说话人连续碎段；点击说话人名字可改名。
       </p>
       <div className="operation-panel-actions">
         <button type="button" onClick={playWholeSegment}>
@@ -213,6 +254,20 @@ export function SplitPanel({
         </button>
         <button type="button" onClick={addSlot} disabled={!editable}>
           新建说话人槽位
+        </button>
+        <button
+          type="button"
+          disabled={!editable || dirty || saving}
+          title={
+            !editable
+              ? "任务运行中或校正已锁定"
+              : dirty
+                ? "有未保存的草稿（切分或改派），请先放弃草稿"
+                : "向两侧收拢同说话人连续碎段，碎段之间的短间隙一并纳入（M 键）"
+          }
+          onClick={() => void confirmMerge()}
+        >
+          合并同说话人碎段
         </button>
         <button
           type="button"

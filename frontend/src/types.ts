@@ -196,6 +196,23 @@ export type MutationOutcome = { ok: boolean; detail: string | null };
 // 保存切分 / 整段改派：成功时带回最新时间轴，供弹窗把选中段更新到保存后的时段。
 export type SplitOutcome = MutationOutcome & { timeline?: Timeline };
 
+// 时段合并后时段的定位信息：段数变化会让索引前移，前端不能沿用旧索引。
+export interface MergedSegment {
+  speaker: string;
+  start: number;
+  end: number;
+  index: number;
+}
+
+// 合并端点返回最新时间轴，并在顶层附带合并后时段的定位信息。
+export type MergeResponse = Timeline & { merged: MergedSegment };
+
+// 时段合并：成功时带回最新时间轴与合并后时段的定位信息，供弹窗重新选中。
+export type MergeOutcome = MutationOutcome & {
+  timeline?: Timeline;
+  merged?: MergedSegment;
+};
+
 /* ---------- hooks 暴露给组件的回调束（签名 = 拆分前 App 内对应函数） ---------- */
 
 // 人工校正的三项段级写操作：改派、切分、时段删除，加上放弃全部校正。
@@ -212,6 +229,10 @@ export interface CorrectionActions {
     results: SplitResult[],
   ): Promise<SplitOutcome>;
   deleteSegment(task: Task, segment: TimelineSegment): Promise<MutationOutcome>;
+  mergeSegment(
+    task: Task,
+    segment: TimelineSegment,
+  ): Promise<MergeOutcome>;
   discardCorrections(task: Task): Promise<void>;
 }
 
