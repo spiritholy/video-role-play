@@ -28,15 +28,6 @@
   font-weight: 600;
 }
 
-.operation-panel-meta {
-  font-size: 13px;
-  color: #86909c;
-  font-family: ui-monospace, "SF Mono", Consolas, monospace;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
 /* 起止时间的行内编辑：未编辑时是可点击的数字，编辑时是数字输入框。 */
 .boundary-time {
   font: inherit;

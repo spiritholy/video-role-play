@@ -129,6 +129,20 @@ export function CorrectionPanel({
   const clampValueFor = (side: BoundarySide) => (value: number) =>
     clampBoundary(side, value, { start, end, markers });
 
+  // 边界编辑贴在轨道两端：那个位置就是那段时长，改起来能对上视觉。
+  const renderBoundary = (side: BoundarySide) => (
+    <BoundaryTimeEditor
+      side={side}
+      value={side === "start" ? start : end}
+      editable={editable}
+      clampValue={clampValueFor(side)}
+      onPreview={(value) =>
+        setPreview(value === null ? null : { side, value })
+      }
+      onCommit={(value) => setBoundary(side, value)}
+    />
+  );
+
   const playingThis =
     playing !== null &&
     playing.taskId === taskId &&
@@ -279,41 +293,10 @@ export function CorrectionPanel({
           editable={editable}
           onRename={onRename}
         />
-        <span className="operation-panel-meta">
-          <BoundaryTimeEditor
-            side="start"
-            value={start}
-            editable={editable}
-            clampValue={clampValueFor("start")}
-            onPreview={(value) =>
-              setPreview(value === null ? null : { side: "start", value })
-            }
-            onCommit={(value) => setBoundary("start", value)}
-          />
-          s –{" "}
-          <BoundaryTimeEditor
-            side="end"
-            value={end}
-            editable={editable}
-            clampValue={clampValueFor("end")}
-            onPreview={(value) =>
-              setPreview(value === null ? null : { side: "end", value })
-            }
-            onCommit={(value) => setBoundary("end", value)}
-          />
-          s
-        </span>
         {playingThis && <span className="operation-panel-playing">试听中</span>}
       </div>
-      {previewConsequence?.message && (
-        <p
-          className={`operation-panel-hint${previewConsequence.rejected ? " error-text" : ""}`}
-        >
-          {previewConsequence.message}
-        </p>
-      )}
       <p className="operation-panel-hint">
-        点击起止时间可改数字（步进 0.1 秒，Enter 提交，Esc 或点别处取消）；点击拉宽时间轴添加切分间隔线，拖动微调位置，悬停间隔线可删除；起止与间隔线同在一份草稿，按「保存」一次提交；点击说话人名字可改名。
+        点击轨道两端的起止时间可改数字（步进 0.1 秒，Enter 提交，Esc 或点别处取消）；点击拉宽时间轴添加切分间隔线，拖动微调位置，悬停间隔线可删除；起止与间隔线同在一份草稿，按「保存」一次提交；点击说话人名字可改名。
       </p>
       <div className="operation-panel-actions">
         <button type="button" onClick={playWholeSegment}>
@@ -363,7 +346,15 @@ export function CorrectionPanel({
         editable={editable}
         playBounds={playBounds}
         playheadPos={playheadPos}
+        renderBoundary={renderBoundary}
       />
+      {previewConsequence?.message && (
+        <p
+          className={`operation-panel-hint${previewConsequence.rejected ? " error-text" : ""}`}
+        >
+          {previewConsequence.message}
+        </p>
+      )}
       <CorrectionIntervalList
         draft={draft}
         timeline={timeline}

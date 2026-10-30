@@ -1,7 +1,10 @@
-// 校正草稿轨道：结果区间色块、可拖拽间隔线（悬停可删）与移动播放条。
+// 校正草稿轨道：结果区间色块、可拖拽间隔线（悬停可删）、移动播放条，
+// 以及贴在轨道两端的起止边界编辑。
+import type { ReactNode } from "react";
 import { fmtTime } from "../../lib/format";
 import { isNewSlotTarget } from "../../lib/split";
 import { speakerColor } from "../../lib/speakers";
+import type { BoundarySide } from "../../lib/boundary";
 import type { CorrectionDraft } from "../../hooks/useCorrectionDraft";
 import type { Timeline } from "../../types";
 
@@ -11,6 +14,8 @@ export interface CorrectionTrackProps {
   editable: boolean;
   playBounds: { from: number; to: number } | null;
   playheadPos: number | null;
+  // 起止编辑器由面板构建（夹取与联动后果都在面板里），轨道只负责摆到两端。
+  renderBoundary: (side: BoundarySide) => ReactNode;
 }
 
 export function CorrectionTrack({
@@ -19,10 +24,9 @@ export function CorrectionTrack({
   editable,
   playBounds,
   playheadPos,
+  renderBoundary,
 }: CorrectionTrackProps) {
   const {
-    start,
-    end,
     intervals,
     targets,
     markers,
@@ -104,8 +108,12 @@ export function CorrectionTrack({
         )}
       </div>
       <div className="correction-axis">
-        <span>{fmtTime(start)}</span>
-        <span>{fmtTime(end)}</span>
+        <span className="correction-axis-edge">
+          {renderBoundary("start")}s
+        </span>
+        <span className="correction-axis-edge">
+          {renderBoundary("end")}s
+        </span>
       </div>
     </div>
   );

@@ -65,12 +65,20 @@
   z-index: 3;
 }
 
+/* 轨道两端的时间轴即边界编辑入口：数字所在位置就是那个时间所在处。 */
 .correction-axis {
   display: flex;
   justify-content: space-between;
-  font-size: 11px;
+  align-items: center;
+  font-size: 12px;
   color: #86909c;
   font-family: ui-monospace, "SF Mono", Consolas, monospace;
+}
+
+.correction-axis-edge {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
 }
 
 .correction-intervals {
