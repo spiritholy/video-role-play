@@ -1,4 +1,5 @@
-"""时段切分 API 闭环：合法切分/新建槽位复用/单区间拒绝/非法草稿/锁定/作废/继承/生效读取。"""
+"""时段切分行为经单一替换端点闭环：合法切分/新建槽位复用/单区间改派/非法草稿/
+锁定/作废/继承/生效读取。旧切分端点已删除，语义由替换端点承接（ADR-0008）。"""
 
 import json
 from pathlib import Path
@@ -29,9 +30,9 @@ def segment_by_index(data, index):
     raise AssertionError(f"没有时段索引 {index}")
 
 
-def split(client, task_id, index, results):
+def replace(client, task_id, index, results):
     return client.put(
-        f"/api/tasks/{task_id}/segments/{index}/split",
+        f"/api/tasks/{task_id}/segments/{index}",
         json={"results": results},
     )
 
@@ -43,13 +44,13 @@ def snapshot_file(ws: Path) -> Path:
 def test_合法切分一次替换原时段_时间轴刷新且生效时段读取切分结果(client, tmp_path):
     video = make_video(tmp_path)
     task = run_to_analysis(client, video)
-    resp = split(
+    resp = replace(
         client,
         task["id"],
         0,
         [
-            {"start": 0.2, "end": 0.55, "target": "SPEAKER_00"},
-            {"start": 0.55, "end": 0.9, "target": "SPEAKER_01"},
+            {"start": 0.2, "end": 0.5, "target": "SPEAKER_00"},
+            {"start": 0.5, "end": 0.9, "target": "SPEAKER_01"},
         ],
     )
     assert resp.status_code == 200, resp.text
@@ -58,9 +59,9 @@ def test_合法切分一次替换原时段_时间轴刷新且生效时段读取�
     assert body["correction"]["revision"] == 1
     # 原时段被两个结果区间替换，其余时段保持位置
     assert segment_by_index(body, 0)[0]["label"] == "SPEAKER_00"
-    assert segment_by_index(body, 0)[1] == {"start": 0.2, "end": 0.55, "index": 0}
+    assert segment_by_index(body, 0)[1] == {"start": 0.2, "end": 0.5, "index": 0}
     assert segment_by_index(body, 1)[0]["label"] == "SPEAKER_01"
-    assert segment_by_index(body, 1)[1] == {"start": 0.55, "end": 0.9, "index": 1}
+    assert segment_by_index(body, 1)[1] == {"start": 0.5, "end": 0.9, "index": 1}
     assert segment_by_index(body, 2)[0]["label"] == "SPEAKER_01"
     assert segment_by_index(body, 3)[0]["label"] == "SPEAKER_00"
     # 校验失败不产生部分保存
@@ -76,7 +77,7 @@ def test_合法切分一次替换原时段_时间轴刷新且生效时段读取�
 def test_新建槽位复用_多个区间映射同一个顺延标签(client, tmp_path):
     video = make_video(tmp_path)
     task = run_to_analysis(client, video)
-    resp = split(
+    resp = replace(
         client,
         task["id"],
         0,
@@ -93,7 +94,7 @@ def test_新建槽位复用_多个区间映射同一个顺延标签(client, tmp_
     assert segment_by_index(body, 2)[0]["label"] == "SPEAKER_02"
     assert segment_by_index(body, 1)[0]["label"] == "SPEAKER_00"
     # 再切一次，第二个新建槽位顺延为 SPEAKER_03
-    resp = split(
+    resp = replace(
         client,
         task["id"],
         0,
@@ -114,17 +115,17 @@ def test_切分非法草稿被拒绝且不产生部分保存(client, tmp_path):
     cases = [
         (
             [
-                {"start": 0.2, "end": 0.25, "target": "SPEAKER_00"},
-                {"start": 0.25, "end": 0.9, "target": "SPEAKER_01"},
+                {"start": 0.2, "end": 0.24, "target": "SPEAKER_00"},
+                {"start": 0.24, "end": 0.9, "target": "SPEAKER_01"},
             ],
             "每个结果区间至少 0.1 秒",
         ),
         (
             [
-                {"start": 0.2, "end": 0.55, "target": "SPEAKER_00"},
+                {"start": 0.2, "end": 0.5, "target": "SPEAKER_00"},
                 {"start": 0.6, "end": 0.9, "target": "SPEAKER_01"},
             ],
-            "结果区间必须按时间连续且精确覆盖原时段",
+            "结果区间必须按时间连续且精确覆盖请求的起止",
         ),
         (
             [
@@ -135,35 +136,35 @@ def test_切分非法草稿被拒绝且不产生部分保存(client, tmp_path):
         ),
         (
             [
-                {"start": 0.25, "end": 0.55, "target": "SPEAKER_00"},
-                {"start": 0.55, "end": 0.9, "target": "SPEAKER_01"},
+                {"start": 0.3, "end": 0.5, "target": "SPEAKER_00"},
+                {"start": 0.5, "end": 0.9, "target": "SPEAKER_01"},
             ],
-            "结果区间必须精确覆盖原时段",
+            "结果区间必须精确覆盖请求的起止",
         ),
         (
             [
-                {"start": 0.2, "end": 0.55, "target": "SPEAKER_00"},
-                {"start": 0.55, "end": 0.95, "target": "SPEAKER_01"},
+                {"start": 0.2, "end": 0.5, "target": "SPEAKER_00"},
+                {"start": 0.5, "end": 0.95, "target": "SPEAKER_01"},
             ],
-            "结果区间必须精确覆盖原时段",
+            "结果区间必须精确覆盖请求的起止",
         ),
         (
             [
-                {"start": 0.2, "end": 0.55, "target": "SPEAKER_99"},
-                {"start": 0.55, "end": 0.9, "target": "SPEAKER_01"},
+                {"start": 0.2, "end": 0.5, "target": "SPEAKER_99"},
+                {"start": 0.5, "end": 0.9, "target": "SPEAKER_01"},
             ],
             "说话人不存在: SPEAKER_99",
         ),
         (
             [
-                {"start": 0.2, "end": 0.55, "target": "SPEAKER_00"},
-                {"start": 0.55, "end": 0.9, "target": "SPEAKER_00"},
+                {"start": 0.2, "end": 0.5, "target": "SPEAKER_00"},
+                {"start": 0.5, "end": 0.9, "target": "SPEAKER_00"},
             ],
-            "至少一个结果区间不是原说话人才允许保存",
+            "至少一个结果区间需改变归属，或外边界需发生变化",
         ),
     ]
     for results, expected in cases:
-        resp = split(client, task["id"], 0, results)
+        resp = replace(client, task["id"], 0, results)
         assert resp.status_code == 400, (results, resp.text)
         assert resp.json()["detail"] == expected, (results, resp.text)
         # 校验失败不产生部分保存：校正快照仍不存在，时间轴仍是自动结果
@@ -176,13 +177,13 @@ def test_切分非法草稿被拒绝且不产生部分保存(client, tmp_path):
 def test_切分校验不存在的时段(client, tmp_path):
     video = make_video(tmp_path)
     task = run_to_analysis(client, video)
-    resp = split(
+    resp = replace(
         client,
         task["id"],
         99,
         [
-            {"start": 0.2, "end": 0.55, "target": "SPEAKER_00"},
-            {"start": 0.55, "end": 0.9, "target": "SPEAKER_01"},
+            {"start": 0.2, "end": 0.5, "target": "SPEAKER_00"},
+            {"start": 0.5, "end": 0.9, "target": "SPEAKER_01"},
         ],
     )
     assert resp.status_code == 404
@@ -193,57 +194,47 @@ def test_切分请求结构非法由协议层拒绝(client, tmp_path):
     video = make_video(tmp_path)
     task = run_to_analysis(client, video)
     # 未指定 target
-    resp = split(
+    resp = replace(
         client,
         task["id"],
         0,
         [
-            {"start": 0.2, "end": 0.55},
-            {"start": 0.55, "end": 0.9, "target": "SPEAKER_01"},
+            {"start": 0.2, "end": 0.5},
+            {"start": 0.5, "end": 0.9, "target": "SPEAKER_01"},
         ],
     )
     assert resp.status_code == 422
     # 时间倒置由后端校验拒绝
-    resp = split(
+    resp = replace(
         client,
         task["id"],
         0,
         [
             {"start": 0.5, "end": 0.2, "target": "SPEAKER_00"},
-            {"start": 0.55, "end": 0.9, "target": "SPEAKER_01"},
+            {"start": 0.5, "end": 0.9, "target": "SPEAKER_01"},
         ],
     )
     assert resp.status_code == 400
     assert resp.json()["detail"] == "结果区间时间非法"
-    # 只有一个结果区间：协议层直接拒绝（切分至少需要两个结果区间）
-    resp = split(
+    # 只有一个结果区间且归属与起止全同：后端拒绝，同样不产生部分保存
+    resp = replace(
         client,
         task["id"],
         0,
         [{"start": 0.2, "end": 0.9, "target": "SPEAKER_00"}],
     )
-    assert resp.status_code == 422
+    assert resp.status_code == 400
+    assert resp.json()["detail"] == "至少一个结果区间需改变归属，或外边界需发生变化"
 
 
-def test_单区间切分被协议层拒绝_整段改说话人走改派唯一路径(client, tmp_path):
+def test_单区间即整段改派_经替换端点直接保存(client, tmp_path):
     video = make_video(tmp_path)
     task = run_to_analysis(client, video)
-    # 单区间切分：协议层拒绝（至少需要两个结果区间），不产生快照
-    resp = split(
+    resp = replace(
         client,
         task["id"],
         0,
         [{"start": 0.2, "end": 0.9, "target": "SPEAKER_01"}],
-    )
-    assert resp.status_code == 422, resp.text
-    assert not snapshot_file(Path(task["workspace_dir"])).is_file()
-    data = timeline(client, task["id"])
-    assert data["correction"]["state"] == "none"
-    assert segment_by_index(data, 0)[0]["label"] == "SPEAKER_00"
-    # 整段改说话人只走改派唯一路径：直接保存且其余时段不变
-    resp = client.put(
-        f"/api/tasks/{task['id']}/segments/0/speaker",
-        json={"target": "SPEAKER_01"},
     )
     assert resp.status_code == 200, resp.text
     body = resp.json()
@@ -256,21 +247,14 @@ def test_单区间切分被协议层拒绝_整段改说话人走改派唯一路�
     assert snapshot_file(Path(task["workspace_dir"])).is_file()
 
 
-def test_单区间新建说话人_切分被拒绝_改派路径承接(client, tmp_path):
+def test_单区间新建说话人_经替换端点顺延标签(client, tmp_path):
     video = make_video(tmp_path)
     task = run_to_analysis(client, video)
-    # 单区间切分（含新建说话人）被协议层拒绝
-    resp = split(
+    resp = replace(
         client,
         task["id"],
         0,
         [{"start": 0.2, "end": 0.9, "target": "__new__", "slot": "新角色"}],
-    )
-    assert resp.status_code == 422, resp.text
-    # 新建说话人整段改派走改派唯一路径：顺延标签直接保存
-    resp = client.put(
-        f"/api/tasks/{task['id']}/segments/0/speaker",
-        json={"target": "__new__"},
     )
     assert resp.status_code == 200, resp.text
     body = resp.json()
@@ -278,35 +262,28 @@ def test_单区间新建说话人_切分被拒绝_改派路径承接(client, tmp
     assert body["correction"]["revision"] == 1
 
 
-def test_不足零点一秒的时段经改派路径改说话人(tmp_path):
-    """移除单区间切分后，短时段整段改说话人的能力由改派端点承接（界面上是切分面板单区间保存）。"""
+def test_最短一个刻度的时段经替换端点改说话人(tmp_path):
+    """网格化后最短 0.1 秒的时段仍可整段改派（界面上是校正面板单区间草稿）。"""
     video = make_video(tmp_path)
     turns = (
-        SpeakerSegment("SPEAKER_00", 0.2, 0.25),
-        SpeakerSegment("SPEAKER_01", 0.3, 0.6),
+        SpeakerSegment("SPEAKER_00", 0.2, 0.3),
+        SpeakerSegment("SPEAKER_01", 0.4, 0.7),
     )
     with make_client(tmp_path, diarizer=CannedDiarizer(turns=turns)) as client:
         task = run_to_analysis(client, video)
-        # 单区间切分被协议层拒绝
-        resp = split(
+        resp = replace(
             client,
             task["id"],
             0,
-            [{"start": 0.2, "end": 0.25, "target": "SPEAKER_01"}],
-        )
-        assert resp.status_code == 422, resp.text
-        # 不足 0.1 秒的时段仍可通过改派端点改说话人
-        resp = client.put(
-            f"/api/tasks/{task['id']}/segments/0/speaker",
-            json={"target": "SPEAKER_01"},
+            [{"start": 0.2, "end": 0.3, "target": "SPEAKER_01"}],
         )
         assert resp.status_code == 200, resp.text
         body = resp.json()
         assert segment_by_index(body, 0)[0]["label"] == "SPEAKER_01"
-        assert segment_by_index(body, 0)[1] == {"start": 0.2, "end": 0.25, "index": 0}
+        assert segment_by_index(body, 0)[1] == {"start": 0.2, "end": 0.3, "index": 0}
 
 
-def test_工作区任务运行中切分写操作锁定(tmp_path):
+def test_工作区任务运行中替换时段写操作锁定(tmp_path):
     video = make_video(tmp_path)
     transcriber = CannedTranscriber(gate=__import__("threading").Event())
     with make_client(tmp_path, transcriber=transcriber) as client:
@@ -319,13 +296,13 @@ def test_工作区任务运行中切分写操作锁定(tmp_path):
         )
         data = timeline(client, task["id"])
         assert data["correction"]["editable"] is False
-        resp = split(
+        resp = replace(
             client,
             task["id"],
             0,
             [
-                {"start": 0.2, "end": 0.55, "target": "SPEAKER_00"},
-                {"start": 0.55, "end": 0.9, "target": "SPEAKER_01"},
+                {"start": 0.2, "end": 0.5, "target": "SPEAKER_00"},
+                {"start": 0.5, "end": 0.9, "target": "SPEAKER_01"},
             ],
         )
         assert resp.status_code == 409, resp.text
@@ -334,13 +311,13 @@ def test_工作区任务运行中切分写操作锁定(tmp_path):
         wait_for(
             lambda: client.get(f"/api/tasks/{task['id']}").json()["state"] == "completed"
         )
-        assert split(
+        assert replace(
             client,
             task["id"],
             0,
             [
-                {"start": 0.2, "end": 0.55, "target": "SPEAKER_00"},
-                {"start": 0.55, "end": 0.9, "target": "SPEAKER_01"},
+                {"start": 0.2, "end": 0.5, "target": "SPEAKER_00"},
+                {"start": 0.5, "end": 0.9, "target": "SPEAKER_01"},
             ],
         ).status_code == 200
 
@@ -349,13 +326,13 @@ def test_已保存切分随工作区继承_重新分离后作废并锁定(tmp_pa
     video = make_video(tmp_path)
     with make_client(tmp_path) as client:
         first = run_to_analysis(client, video)
-        resp = split(
+        resp = replace(
             client,
             first["id"],
             0,
             [
-                {"start": 0.2, "end": 0.55, "target": "SPEAKER_00"},
-                {"start": 0.55, "end": 0.9, "target": "SPEAKER_01"},
+                {"start": 0.2, "end": 0.5, "target": "SPEAKER_00"},
+                {"start": 0.5, "end": 0.9, "target": "SPEAKER_01"},
             ],
         )
         assert resp.status_code == 200, resp.text
@@ -364,18 +341,18 @@ def test_已保存切分随工作区继承_重新分离后作废并锁定(tmp_pa
         data = timeline(client, second["id"])
         assert data["correction"]["state"] == "active"
         assert segment_by_index(data, 1)[0]["label"] == "SPEAKER_01"
-        assert segment_by_index(data, 1)[1] == {"start": 0.55, "end": 0.9, "index": 1}
+        assert segment_by_index(data, 1)[1] == {"start": 0.5, "end": 0.9, "index": 1}
 
         third = run_to_analysis(client, video, num_speakers=4)
         data = timeline(client, third["id"])
         assert data["correction"]["state"] == "invalidated"
-        locked = split(
+        locked = replace(
             client,
             third["id"],
             0,
             [
-                {"start": 0.2, "end": 0.55, "target": "SPEAKER_00"},
-                {"start": 0.55, "end": 0.9, "target": "SPEAKER_01"},
+                {"start": 0.2, "end": 0.5, "target": "SPEAKER_00"},
+                {"start": 0.5, "end": 0.9, "target": "SPEAKER_01"},
             ],
         )
         assert locked.status_code == 409, locked.text
@@ -389,13 +366,13 @@ def test_切分后掩码合成读取新生效时段_同目标重擦不复用旧�
     mix = Path(first["workspace_dir"]) / "05-mask-erase" / "erased_mix.wav"
     before = mix.stat().st_mtime_ns
 
-    resp = split(
+    resp = replace(
         client,
         task["id"],
         0,
         [
-            {"start": 0.2, "end": 0.55, "target": "SPEAKER_00"},
-            {"start": 0.55, "end": 0.9, "target": "SPEAKER_01"},
+            {"start": 0.2, "end": 0.5, "target": "SPEAKER_00"},
+            {"start": 0.5, "end": 0.9, "target": "SPEAKER_01"},
         ],
     )
     assert resp.status_code == 200, resp.text

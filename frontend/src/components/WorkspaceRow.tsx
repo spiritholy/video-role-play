@@ -1,5 +1,6 @@
 // 单个工作区行：占用大小、可复用标记与继续/进入/删除操作。
 import type { WorkspaceItem } from "../types";
+import { workspaceMigrationHint } from "../lib/workspace";
 
 export interface WorkspaceRowProps {
   workspace: WorkspaceItem;
@@ -16,6 +17,7 @@ export function WorkspaceRow({
   onOpen,
   onDelete,
 }: WorkspaceRowProps) {
+  const migrationHint = workspaceMigrationHint(workspace);
   return (
     <div key={workspace.name} className="workspace-row">
       <div className="workspace-main">
@@ -24,6 +26,9 @@ export function WorkspaceRow({
         <span className={`workspace-tag${workspace.reusable ? " tag-reusable" : ""}`}>
           {workspace.reusable ? "分析可复用" : "分析未完成"}
         </span>
+        {migrationHint && (
+          <span className="workspace-tag tag-warning">需要迁移时间网格</span>
+        )}
         {workspace.busy && <span className="workspace-tag tag-busy">任务使用中</span>}
         {workspace.resumable && (
           <button
@@ -67,6 +72,7 @@ export function WorkspaceRow({
         </button>
       </div>
       <div className="workspace-path">{workspace.source_path ?? workspace.path}</div>
+      {migrationHint && <div className="workspace-migration-hint">{migrationHint}</div>}
     </div>
   );
 }

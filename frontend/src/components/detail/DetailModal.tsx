@@ -3,12 +3,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { orderedSegmentsOf } from "../../lib/segments";
 import { speakerColor } from "../../lib/speakers";
 import { DetailOverview } from "./DetailOverview";
-import { SplitPanel } from "./SplitPanel";
-import type { PanelShortcuts } from "./SplitPanel";
+import { CorrectionPanel } from "./CorrectionPanel";
+import type { PanelShortcuts } from "./CorrectionPanel";
 import type {
+  CorrectionSaveBody,
+  CorrectionSaveOutcome,
+  MergeOutcome,
+  MergedSegment,
   Playing,
-  SplitOutcome,
-  SplitResult,
   Timeline,
   TimelineSegment,
 } from "../../types";
@@ -28,15 +30,12 @@ export interface DetailModalProps {
   onDelete: (
     segment: TimelineSegment,
   ) => Promise<{ ok: boolean; detail: string | null }>;
-  onReassign: (
+  onMerge: (segment: TimelineSegment) => Promise<MergeOutcome>;
+  onReplace: (
     segment: TimelineSegment,
-    target: string,
-  ) => Promise<SplitOutcome>;
+    body: CorrectionSaveBody,
+  ) => Promise<CorrectionSaveOutcome>;
   onRename: (label: string, name: string) => Promise<string | null | undefined>;
-  onSplit: (
-    segment: TimelineSegment,
-    results: SplitResult[],
-  ) => Promise<{ ok: boolean; detail: string | null; timeline?: Timeline }>;
   initial: { speaker: string; segment: TimelineSegment };
   onClose: () => void;
 }
@@ -50,9 +49,9 @@ export function DetailModal({
   editable,
   onPlay,
   onDelete,
-  onReassign,
+  onMerge,
+  onReplace,
   onRename,
-  onSplit,
   initial,
   onClose,
 }: DetailModalProps) {
@@ -99,11 +98,34 @@ export function DetailModal({
     ? speakerColor(timeline.speakers, selectedSpeaker.label)
     : "#7a8699";
 
-  // 切分/改派保存成功后保持弹窗打开：清空草稿标记，并把选中段更新为保存后
-  // 时间轴中的同一段——优先按 index 定位（改派后 index 不变，切分后首子区间
-  // 继承 index），start 兜底（基础分离可能存在同 start 的重叠时段）。
-  function handleSaved(updated: Timeline) {
+  // 保存成功后保持弹窗打开：清空草稿标记，并把选中段更新为保存后时间轴中的
+  // 同一段——优先按 index 定位（替换后首个结果区间继承 index），start 兜底
+  // （基础分离可能存在同 start 的重叠时段）。
+  // 合并会改变段数、索引前移，旧 index 不再成立，必须按后端回传的合并后
+  // 时段（speaker + 新 index + 起止）重新选中。
+  function handleSaved(updated: Timeline, merged?: MergedSegment) {
     setDraftDirty(false);
+    if (merged) {
+      const items = orderedSegmentsOf(updated);
+      const target =
+        items.find(
+          (item) =>
+            item.speaker === merged.speaker &&
+            item.segment.index === merged.index &&
+            item.segment.start === merged.start &&
+            item.segment.end === merged.end,
+        ) ??
+        items.find(
+          (item) =>
+            item.speaker === merged.speaker &&
+            item.segment.start === merged.start &&
+            item.segment.end === merged.end,
+        );
+      if (target) {
+        setSelected({ speaker: target.speaker, segment: target.segment });
+      }
+      return;
+    }
     if (selected === null) return;
     const items = orderedSegmentsOf(updated);
     const same =
@@ -114,11 +136,11 @@ export function DetailModal({
     }
   }
 
-  // 未保存切分草稿时，关闭弹窗或切换时段都需要用户确认放弃。
+  // 未保存校正草稿时，关闭弹窗或切换时段都需要用户确认放弃。
   function confirmClose() {
     if (
       draftDirty &&
-      !window.confirm("当前时段有未保存的切分草稿，放弃并退出校正详情？")
+      !window.confirm("当前时段有未保存的校正草稿，放弃并退出校正详情？")
     ) {
       return;
     }
@@ -128,7 +150,7 @@ export function DetailModal({
   function handleSelect(speakerLabel: string, seg: TimelineSegment) {
     if (
       draftDirty &&
-      !window.confirm("当前时段有未保存的切分草稿，放弃并切换到另一个时段？")
+      !window.confirm("当前时段有未保存的校正草稿，放弃并切换到另一个时段？")
     ) {
       return;
     }
@@ -145,7 +167,8 @@ export function DetailModal({
         target &&
         (target.tagName === "INPUT" ||
           target.tagName === "TEXTAREA" ||
-          target.tagName === "SELECT")
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
       ) {
         return;
       }
@@ -154,11 +177,26 @@ export function DetailModal({
         return;
       }
       if (event.key === " " || event.key === "Delete") {
-        // 长按重复时不响应；动作由 SplitPanel 注册，复用按钮的守卫与确认弹窗。
+        // 长按重复时不响应；动作由 CorrectionPanel 注册，复用按钮的守卫与确认弹窗。
         if (selected === null || event.repeat) return;
         event.preventDefault();
         if (event.key === " ") shortcutRef.current?.play();
         else shortcutRef.current?.deleteSegment();
+        return;
+      }
+      if (event.key === "m" || event.key === "M") {
+        // M 键发起合并，与空格/Delete/方向键互不冲突；带修饰键时留给浏览器。
+        if (
+          selected === null ||
+          event.repeat ||
+          event.ctrlKey ||
+          event.metaKey ||
+          event.altKey
+        ) {
+          return;
+        }
+        event.preventDefault();
+        shortcutRef.current?.merge();
         return;
       }
       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
@@ -220,8 +258,8 @@ export function DetailModal({
             </p>
           </div>
         ) : (
-          <SplitPanel
-            key={`${selected.speaker}:${selected.segment.index}`}
+          <CorrectionPanel
+            key={`${selected.speaker}:${selected.segment.index}:${selected.segment.start}:${selected.segment.end}`}
             taskId={taskId}
             segment={selected.segment}
             originalSpeaker={selected.speaker}
@@ -233,9 +271,9 @@ export function DetailModal({
             playPos={playPos}
             onPlay={(seg) => onPlay(taskId, selected.speaker, seg)}
             onDelete={onDelete}
-            onReassign={onReassign}
+            onMerge={onMerge}
+            onReplace={onReplace}
             onRename={onRename}
-            onSplit={onSplit}
             onSaved={handleSaved}
             onDirtyChange={setDraftDirty}
             shortcutRef={shortcutRef}

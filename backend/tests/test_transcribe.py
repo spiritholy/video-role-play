@@ -50,7 +50,7 @@ def test_完成后工作区存在转写产物且清单更新(client, tmp_path):
     ] == [
         ("SPEAKER_00", 0.2, 0.9, "台词 0（SPEAKER_00）"),
         ("SPEAKER_00", 1.3, 1.8, "台词 1（SPEAKER_00）"),
-        ("SPEAKER_01", 0.95, 1.25, "台词 2（SPEAKER_01）"),
+        ("SPEAKER_01", 1.0, 1.3, "台词 2（SPEAKER_01）"),
     ]
 
     manifest = json.loads((ws / "manifest.json").read_text(encoding="utf-8"))
@@ -74,14 +74,14 @@ def test_转写范围严格限定在样本段不覆盖全片(tmp_path):
         assert len(transcriber.calls) == 1
         wav, samples = transcriber.calls[0]
         assert wav.name.startswith("track"), "转写应作用于提取出的源音频"
-        # canned 说话人时段：SPEAKER_00 0.2–0.9 / 1.3–1.8，SPEAKER_01 0.95–1.25
+        # canned 说话人时段网格化后：SPEAKER_00 0.2–0.9 / 1.3–1.8，SPEAKER_01 1.0–1.3
         assert [
             (s.speaker, s.start, s.end)
             for s in sorted(samples, key=lambda s: (s.speaker, s.start))
         ] == [
             ("SPEAKER_00", 0.2, 0.9),
             ("SPEAKER_00", 1.3, 1.8),
-            ("SPEAKER_01", 0.95, 1.25),
+            ("SPEAKER_01", 1.0, 1.3),
         ], "收到的样本段应为说话人时段的子集（较长且分散）"
         total = sum(s.end - s.start for s in samples)
         assert total * 2 < 60, "转写范围不得接近全片时长"

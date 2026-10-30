@@ -35,7 +35,8 @@ export interface TimelineSegment {
 }
 
 export interface CorrectionStatus {
-  state: "none" | "active" | "invalidated";
+  // needs_migration：校正快照来自 0.1 秒时间网格之前，需先运行迁移脚本。
+  state: "none" | "active" | "invalidated" | "needs_migration";
   revision: number;
   message: string | null;
   editable: boolean;
@@ -81,15 +82,15 @@ export interface Transcripts {
 
 export type TranscriptsOrError = Transcripts | "error";
 
-/* ---------- 人工校正 (Manual Correction)：时段切分 ---------- */
+/* ---------- 人工校正 (Manual Correction)：校正草稿 ---------- */
 export interface SplitInterval {
   key: string;
   start: number;
   end: number;
 }
 
-// 保存切分时的结果区间协议：target 为现有说话人标签；"__new__" 表示新建
-// 说话人，slot 是草稿内的槽位标识（同一槽位后端映射为同一个 SPEAKER_XX）。
+// 结果区间协议：target 为现有说话人标签；"__new__" 表示新建说话人，
+// slot 是草稿内的槽位标识（同一槽位后端映射为同一个 SPEAKER_XX）。
 export interface SplitResult {
   start: number;
   end: number;
@@ -97,15 +98,12 @@ export interface SplitResult {
   slot?: string;
 }
 
-// 切分面板保存的路由：结果区间只有 1 个 = 整段改派（走改派端点），
-// 2 个及以上 = 时段切分（走切分端点）。
-export type SplitSaveAction =
-  | { kind: "reassign"; target: string }
-  | { kind: "split"; results: SplitResult[] };
-
-export type SplitSavePlan =
-  | { ok: true; action: SplitSaveAction }
-  | { ok: false; error: string };
+// 保存校正草稿的请求体：草稿起止 + 完整结果区间列表，一次原子替换。
+export interface CorrectionSaveBody {
+  start: number;
+  end: number;
+  results: SplitResult[];
+}
 
 /* ---------- 声纹库 (Voiceprint Library) 与声纹校验 (Voiceprint Check) ---------- */
 export interface VoiceprintSuggestion {
@@ -167,6 +165,8 @@ export interface WorkspaceItem {
   openable: boolean;
   resumable: boolean;
   busy: boolean;
+  // 分离产物或校正快照尚未对齐 0.1 秒时间网格：界面提示需要运行迁移。
+  needs_migration: boolean;
 }
 
 export interface WorkspaceList {
@@ -193,25 +193,41 @@ export interface Playing {
 // 删除时段 / 放弃校正等只关心成败与错误文案的操作。
 export type MutationOutcome = { ok: boolean; detail: string | null };
 
-// 保存切分 / 整段改派：成功时带回最新时间轴，供弹窗把选中段更新到保存后的时段。
-export type SplitOutcome = MutationOutcome & { timeline?: Timeline };
+// 保存校正草稿：成功时带回最新时间轴，供弹窗把选中段更新到保存后的时段。
+export type CorrectionSaveOutcome = MutationOutcome & { timeline?: Timeline };
+
+// 时段合并后时段的定位信息：段数变化会让索引前移，前端不能沿用旧索引。
+export interface MergedSegment {
+  speaker: string;
+  start: number;
+  end: number;
+  index: number;
+}
+
+// 合并端点返回最新时间轴，并在顶层附带合并后时段的定位信息。
+export type MergeResponse = Timeline & { merged: MergedSegment };
+
+// 时段合并：成功时带回最新时间轴与合并后时段的定位信息，供弹窗重新选中。
+export type MergeOutcome = MutationOutcome & {
+  timeline?: Timeline;
+  merged?: MergedSegment;
+};
 
 /* ---------- hooks 暴露给组件的回调束（签名 = 拆分前 App 内对应函数） ---------- */
 
-// 人工校正的三项段级写操作：改派、切分、时段删除，加上放弃全部校正。
-// 界面上改派与切分共用切分面板的保存动作（单区间=改派，多区间=切分）。
+// 人工校正的段级写操作：保存草稿（起止调整 + 间隔线 + 归属）、时段删除、
+// 时段合并，加上放弃全部校正。
 export interface CorrectionActions {
-  reassignSegment(
+  replaceSegment(
     task: Task,
     segment: TimelineSegment,
-    target: string,
-  ): Promise<SplitOutcome>;
-  splitSegment(
-    task: Task,
-    segment: TimelineSegment,
-    results: SplitResult[],
-  ): Promise<SplitOutcome>;
+    body: CorrectionSaveBody,
+  ): Promise<CorrectionSaveOutcome>;
   deleteSegment(task: Task, segment: TimelineSegment): Promise<MutationOutcome>;
+  mergeSegment(
+    task: Task,
+    segment: TimelineSegment,
+  ): Promise<MergeOutcome>;
   discardCorrections(task: Task): Promise<void>;
 }
 
@@ -238,7 +254,7 @@ export interface CheckActions {
   isDecisionBusy(task: Task, index: number): boolean;
 }
 
-// 时段试听的当前状态与触发入口（播放头绝对秒供切分面板绘制）。
+// 时段试听的当前状态与触发入口（播放头绝对秒供校正面板绘制）。
 export interface PlaybackApi {
   playing: Playing | null;
   playPos: number | null;

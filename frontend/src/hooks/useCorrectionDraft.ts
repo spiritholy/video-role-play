@@ -1,4 +1,4 @@
-// 时段切分草稿状态机：间隔线、结果区间分配、草稿内新建槽位与指针拖拽。
+// 校正草稿状态机：起止变更、间隔线、结果区间分配、草稿内新建槽位与指针拖拽。
 import {
   useEffect,
   useLayoutEffect,
@@ -8,14 +8,20 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import {
-  MIN_SPLIT_SECONDS,
+  applyBoundaryCommit,
+  boundaryChanged,
+  clampBoundary,
+  type BoundarySide,
+} from "../lib/boundary";
+import {
+  MIN_SEGMENT_SECONDS,
   SPLIT_EPS,
   isNewSlotTarget,
   splitIntervals,
 } from "../lib/split";
 import type { TimelineSegment } from "../types";
 
-export function useSplitDraft({
+export function useCorrectionDraft({
   segment,
   originalSpeaker,
   editable,
@@ -26,8 +32,9 @@ export function useSplitDraft({
   editable: boolean;
   onDirtyChange: (dirty: boolean) => void;
 }) {
-  const start = segment.start;
-  const end = segment.end;
+  // 草稿起止：与间隔线共存于同一份草稿，保存时一次原子提交。
+  const [start, setStart] = useState(segment.start);
+  const [end, setEnd] = useState(segment.end);
   const [markers, setMarkers] = useState<number[]>([]);
   // 与结果区间一一对应的目标数组：现有说话人标签，或草稿新建槽位 id。
   const [targets, setTargets] = useState<string[]>([originalSpeaker]);
@@ -42,6 +49,8 @@ export function useSplitDraft({
 
   const intervals = splitIntervals(start, end, markers);
   const dirty =
+    boundaryChanged(segment.start, start) ||
+    boundaryChanged(segment.end, end) ||
     markers.length > 0 ||
     slots.length > 0 ||
     targets.some((t) => t !== originalSpeaker);
@@ -82,7 +91,7 @@ export function useSplitDraft({
     const next = [...markers, time].sort((a, b) => a - b);
     const points = [start, ...next, end];
     for (let i = 1; i < points.length - 1; i++) {
-      if (points[i] - points[i - 1] < MIN_SPLIT_SECONDS - SPLIT_EPS) {
+      if (points[i] - points[i - 1] < MIN_SEGMENT_SECONDS - SPLIT_EPS) {
         setError("间隔线间距不足 0.1 秒，无法在该位置添加");
         return;
       }
@@ -111,10 +120,25 @@ export function useSplitDraft({
   }
 
   function discardDraft() {
+    setStart(segment.start);
+    setEnd(segment.end);
     setMarkers([]);
     setTargets([originalSpeaker]);
     setSlots([]);
     setNextSlot(1);
+    setError(null);
+  }
+
+  // 边界调整落在草稿上：夹取到合法位置（不越过最内侧间隔线、不产生
+  // end < start 的结果区间），并吸附到 0.1 秒网格。原样确认（显示值不变）
+  // 时写回原段边界的精确值，不得借夹取把原本精确的边界改成网格值。
+  function setBoundary(side: BoundarySide, value: number) {
+    if (!editable) return;
+    const original = side === "start" ? segment.start : segment.end;
+    const clamped = clampBoundary(side, value, { start, end, markers });
+    const committed = applyBoundaryCommit(original, clamped);
+    if (side === "start") setStart(committed);
+    else setEnd(committed);
     setError(null);
   }
 
@@ -128,7 +152,7 @@ export function useSplitDraft({
   function markerBounds(index: number): { lower: number; upper: number } {
     const prev = index > 0 ? markers[index - 1] : start;
     const nextBound = index < markers.length - 1 ? markers[index + 1] : end;
-    return { lower: prev + MIN_SPLIT_SECONDS, upper: nextBound - MIN_SPLIT_SECONDS };
+    return { lower: prev + MIN_SEGMENT_SECONDS, upper: nextBound - MIN_SEGMENT_SECONDS };
   }
 
   function onMarkerPointerDown(
@@ -218,6 +242,7 @@ export function useSplitDraft({
     deleteMarker,
     discardDraft,
     addSlot,
+    setBoundary,
     markerBounds,
     onMarkerPointerDown,
     onMarkerPointerMove,
@@ -227,5 +252,5 @@ export function useSplitDraft({
   };
 }
 
-// 切分草稿的全部状态与操作，供切分轨道与结果区间列表两个子组件共享。
-export type SplitDraft = ReturnType<typeof useSplitDraft>;
+// 校正草稿的全部状态与操作，供切分轨道与结果区间列表两个子组件共享。
+export type CorrectionDraft = ReturnType<typeof useCorrectionDraft>;

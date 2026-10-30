@@ -9,9 +9,10 @@ import { SegmentTrack } from "./SegmentTrack";
 import { SpeakerName } from "./SpeakerName";
 import { SpeakerSamples } from "./SpeakerSamples";
 import type {
+  CorrectionSaveBody,
+  CorrectionSaveOutcome,
+  MergeOutcome,
   Playing,
-  SplitOutcome,
-  SplitResult,
   Timeline,
   TimelineSegment,
   TranscriptSample,
@@ -33,17 +34,14 @@ export interface SpeakerTimelineProps {
   onDelete: (
     segment: TimelineSegment,
   ) => Promise<{ ok: boolean; detail: string | null }>;
+  onMerge: (segment: TimelineSegment) => Promise<MergeOutcome>;
   onRename: (label: string, name: string) => Promise<string | null | undefined>;
   onStoreVoiceprint: (label: string) => Promise<void>;
   voiceprintBusy: (label: string) => boolean;
-  onReassign: (
+  onReplace: (
     segment: TimelineSegment,
-    target: string,
-  ) => Promise<SplitOutcome>;
-  onSplit: (
-    segment: TimelineSegment,
-    results: SplitResult[],
-  ) => Promise<{ ok: boolean; detail: string | null; timeline?: Timeline }>;
+    body: CorrectionSaveBody,
+  ) => Promise<CorrectionSaveOutcome>;
   onDiscard: () => Promise<void>;
   correctionError: string | null;
 }
@@ -58,11 +56,11 @@ export function SpeakerTimeline({
   playPos,
   onPlay,
   onDelete,
+  onMerge,
   onRename,
   onStoreVoiceprint,
   voiceprintBusy,
-  onReassign,
-  onSplit,
+  onReplace,
   onDiscard,
   correctionError,
 }: SpeakerTimelineProps) {
@@ -88,17 +86,33 @@ export function SpeakerTimeline({
       </div>
       {samplesHint && <p className="timeline-hint">{samplesHint}</p>}
       {correction.message && <p className="correction-warning">{correction.message}</p>}
-      {correction.locked_reason && correction.state !== "invalidated" && (
-        <p className="correction-warning">{correction.locked_reason}</p>
-      )}
-      {(correction.state === "active" || correction.state === "invalidated") && (
+      {correction.locked_reason &&
+        // none 的锁定原因与 message 同文（未迁移工作区），只渲染一次
+        correction.state !== "none" &&
+        correction.state !== "invalidated" &&
+        correction.state !== "needs_migration" && (
+          <p className="correction-warning">{correction.locked_reason}</p>
+        )}
+      {(correction.state === "active" ||
+        correction.state === "invalidated" ||
+        correction.state === "needs_migration") && (
         <div className="correction-actions">
           <button
             type="button"
             onClick={() => onDiscard()}
-            disabled={correction.state !== "invalidated" && !correction.editable}
+            // 作废与未迁移校正都允许放弃（各有一条待放弃的快照）；
+            // 其余状态按是否可编辑判断。
+            disabled={
+              correction.state !== "invalidated" &&
+              correction.state !== "needs_migration" &&
+              !correction.editable
+            }
           >
-            {correction.state === "invalidated" ? "放弃作废校正" : "放弃全部校正"}
+            {correction.state === "invalidated"
+              ? "放弃作废校正"
+              : correction.state === "needs_migration"
+                ? "放弃未迁移校正"
+                : "放弃全部校正"}
           </button>
         </div>
       )}
@@ -172,9 +186,9 @@ export function SpeakerTimeline({
           editable={correction.editable}
           onPlay={onPlay}
           onDelete={onDelete}
-          onReassign={onReassign}
+          onMerge={onMerge}
+          onReplace={onReplace}
           onRename={onRename}
-          onSplit={onSplit}
           initial={detail}
           onClose={() => setDetail(null)}
         />

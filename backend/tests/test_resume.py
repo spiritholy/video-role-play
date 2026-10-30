@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from app.inference import SpeakerSegment
 from app.media import TaskError
 from conftest import (
     CannedDiarizer,
@@ -48,6 +49,59 @@ class FailOnceTranscriber(CannedTranscriber):
     def transcribe(self, wav: Path, samples, on_progress):
         self.fail = None if self.calls else self._error
         return super().transcribe(wav, samples, on_progress)
+
+
+def test_续跑从产物恢复的时段与新跑完全一致(tmp_path):
+    """网格化必须同时作用于分离阶段的内存结果与落盘产物。
+
+    新跑：diarize 返回的内存时段直接供样本转写；续跑：diarize 阶段跳过，
+    从 diarization.json 读回时段。两条路径的时间轴与转写样本必须逐项相同。
+    """
+    turns = (
+        SpeakerSegment("SPEAKER_00", 0.2385398981324278, 0.7385398981324278),
+        SpeakerSegment("SPEAKER_00", 0.7614601018675722, 0.7814601018675722),
+        SpeakerSegment("SPEAKER_01", 0.8314601018675722, 1.1314601018675722),
+        SpeakerSegment("SPEAKER_01", 1.1614601018675722, 1.1814601018675722),
+        SpeakerSegment("SPEAKER_00", 1.2614601018675722, 1.5614601018675722),
+    )
+
+    # 新跑路径：一次跑到分析完成，转写消费 diarize 的内存结果。
+    with make_client(tmp_path, diarizer=CannedDiarizer(turns=turns)) as client:
+        video = make_video(tmp_path, "新跑网格.mp4")
+        task = submit_task(client, video)
+        wait_for(lambda: get_task(client, task["id"])["state"] == "completed")
+        new_timeline = client.get(f"/api/tasks/{task['id']}/diarization").json()
+        new_transcripts = client.get(f"/api/tasks/{task['id']}/transcripts").json()
+
+    # 续跑路径：首轮转写失败，diarize 已完成；续跑从产物读回时段。
+    transcriber = FailOnceTranscriber(TaskError("转写失败（模拟）"))
+    with make_client(
+        tmp_path, diarizer=CannedDiarizer(turns=turns), transcriber=transcriber
+    ) as client:
+        video = make_video(tmp_path, "续跑网格.mp4")
+        task = submit_task(client, video)
+        wait_for(lambda: get_task(client, task["id"])["state"] == "failed")
+        assert statuses(get_task(client, task["id"]))["diarize"] == "done"
+        failed_timeline = client.get(
+            f"/api/tasks/{task['id']}/diarization"
+        ).json()
+
+        assert resume(client, task["id"]).status_code == 200
+        wait_for(lambda: get_task(client, task["id"])["state"] == "completed")
+        resumed_timeline = client.get(
+            f"/api/tasks/{task['id']}/diarization"
+        ).json()
+        resumed_transcripts = client.get(
+            f"/api/tasks/{task['id']}/transcripts"
+        ).json()
+
+    assert failed_timeline["speakers"] == resumed_timeline["speakers"]
+    assert new_timeline["speakers"] == resumed_timeline["speakers"], (
+        "新跑（内存结果）与续跑（产物读回）必须得到完全一致的时段"
+    )
+    assert new_transcripts["samples"] == resumed_transcripts["samples"], (
+        "转写消费的样本段也必须来自同一份网格化时段"
+    )
 
 
 def test_转写失败后续跑_分离与说话人分离零调用(tmp_path):

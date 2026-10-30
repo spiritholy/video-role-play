@@ -1,11 +1,11 @@
-// 说话人时段试听：整段切片播放，并驱动切分面板的移动播放条。
+// 说话人时段试听：整段切片播放，并驱动校正面板的移动播放条。
 import { useCallback, useEffect, useRef, useState } from "react";
 import { audioSegmentUrl } from "../api/urls";
 import type { Playing, TimelineSegment } from "../types";
 
 export interface SegmentPlayback {
   playing: Playing | null;
-  // 试听播放进度（绝对秒）：切分面板用它绘制移动播放条。
+  // 试听播放进度（绝对秒）：校正面板用它绘制移动播放条。
   playPos: number | null;
   playSegment: (
     taskId: string,

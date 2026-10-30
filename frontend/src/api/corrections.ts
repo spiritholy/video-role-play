@@ -1,32 +1,36 @@
-// 人工校正 (Manual Correction) 的写接口：改派、时段切分、时段删除、放弃全部
-// 校正，以及说话人命名。成功时一律返回校正后的最新时间轴。
+// 人工校正 (Manual Correction) 的写接口：替换时段（保存校正草稿）、时段删除、
+// 放弃全部校正，以及说话人命名。成功时一律返回校正后的最新时间轴。
 import { request, jsonInit, type ApiResult } from "./client";
-import type { SplitResult, Timeline } from "../types";
+import type {
+  CorrectionSaveBody,
+  MergeResponse,
+  Timeline,
+} from "../types";
 
 export interface SpeakerNameResult {
   label: string;
   name: string | null;
 }
 
-export function putSegmentSpeaker(
+// 保存校正草稿：起止变更与间隔线一次原子提交到同一替换端点。
+export function putSegmentReplace(
   taskId: string,
   index: number,
-  target: string,
+  body: CorrectionSaveBody,
 ): Promise<ApiResult<Timeline>> {
   return request<Timeline>(
-    `/api/tasks/${taskId}/segments/${index}/speaker`,
-    jsonInit("PUT", { target }),
+    `/api/tasks/${taskId}/segments/${index}`,
+    jsonInit("PUT", body),
   );
 }
 
-export function putSegmentSplit(
+export function postSegmentMerge(
   taskId: string,
   index: number,
-  results: SplitResult[],
-): Promise<ApiResult<Timeline>> {
-  return request<Timeline>(
-    `/api/tasks/${taskId}/segments/${index}/split`,
-    jsonInit("PUT", { results }),
+): Promise<ApiResult<MergeResponse>> {
+  return request<MergeResponse>(
+    `/api/tasks/${taskId}/segments/${index}/merge`,
+    { method: "POST" },
   );
 }
 
