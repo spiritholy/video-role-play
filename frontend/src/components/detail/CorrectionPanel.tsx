@@ -313,11 +313,11 @@ export function CorrectionPanel({
         </p>
       )}
       <p className="operation-panel-hint">
-        点击起止时间可改数字（步进 0.1 秒，Enter 提交，Esc 或点别处取消）；点击拉宽时间轴添加切分间隔线，拖动微调位置，悬停间隔线可删除；起止与间隔线同在一份草稿，按「保存」一次提交；试听始终播放整个选中时段（空格键），按 Delete 键删除该时段，按 M 键合并同说话人连续碎段；点击说话人名字可改名。
+        点击起止时间可改数字（步进 0.1 秒，Enter 提交，Esc 或点别处取消）；点击拉宽时间轴添加切分间隔线，拖动微调位置，悬停间隔线可删除；起止与间隔线同在一份草稿，按「保存」一次提交；点击说话人名字可改名。
       </p>
       <div className="operation-panel-actions">
         <button type="button" onClick={playWholeSegment}>
-          试听整个选中时段
+          试听整个选中时段（空格）
         </button>
         <button type="button" onClick={addSlot} disabled={!editable}>
           新建说话人槽位
@@ -330,11 +330,11 @@ export function CorrectionPanel({
               ? "任务运行中或校正已锁定"
               : dirty
                 ? "有未保存的校正草稿（起止、间隔线或归属），请先放弃草稿"
-                : "向两侧收拢同说话人连续碎段，碎段之间的短间隙一并纳入（M 键）"
+                : "向两侧收拢同说话人连续碎段，碎段之间的短间隙一并纳入"
           }
           onClick={() => void confirmMerge()}
         >
-          合并同说话人碎段
+          合并同说话人碎段（M）
         </button>
         <button
           type="button"
@@ -349,7 +349,7 @@ export function CorrectionPanel({
           }
           onClick={() => void confirmDelete()}
         >
-          删除该时段
+          删除该时段（Delete）
         </button>
         {dirty && (
           <button type="button" onClick={discardDraft} disabled={!editable}>
