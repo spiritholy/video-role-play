@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   dirName,
   fileName,
+  fmtLocalDateTime,
   fmtSeconds,
   fmtTime,
   stageSummary,
@@ -132,5 +133,23 @@ describe("stageSummary", () => {
 
   it("非完成态但全部阶段已完成时报空串", () => {
     expect(stageSummary(task("queued", three))).toBe("");
+  });
+});
+
+describe("fmtLocalDateTime", () => {
+  it("缺失或非法时间回「—」", () => {
+    expect(fmtLocalDateTime(null)).toBe("—");
+    expect(fmtLocalDateTime("")).toBe("—");
+    expect(fmtLocalDateTime("不是时间")).toBe("—");
+  });
+
+  it("格式化为本地时区的 YYYY-MM-DD HH:mm", () => {
+    const iso = "2026-10-30T19:21:00+00:00";
+    const date = new Date(iso);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    expect(fmtLocalDateTime(iso)).toBe(
+      `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
+        ` ${pad(date.getHours())}:${pad(date.getMinutes())}`,
+    );
   });
 });

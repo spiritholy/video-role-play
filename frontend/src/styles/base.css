@@ -15,6 +15,30 @@ body {
   padding: 24px 16px 64px;
 }
 
+/* 页面头部：标题与跨页导航链接（任务页 ⇄ 声纹库页）。 */
+.app-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 8px 0 24px;
+}
+
+.app-head h1 {
+  margin: 0;
+}
+
+.nav-link {
+  font-size: 14px;
+  color: #4b5ffe;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.nav-link:hover {
+  text-decoration: underline;
+}
+
 h1 {
   font-size: 24px;
   margin: 8px 0 24px;

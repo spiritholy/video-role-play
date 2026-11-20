@@ -5,7 +5,7 @@
 @import "./erase-form.css"; /* 擦除目标说话人表单 */
 @import "./workspace.css"; /* 工作区列表与占用统计 */
 @import "./speaker-badge.css"; /* 自动命名「自动」徽标 */
-@import "./voiceprint-library.css"; /* 人物声纹库面板 */
+@import "./voiceprint-library.css"; /* 声纹库页 */
 @import "./correction.css"; /* 校正警告与时段包裹 */
 @import "./voiceprint-check.css"; /* 按需声纹校验与建议列表 */
 @import "./detail-modal.css"; /* 校正详情弹窗、全片总览与放大镜 */

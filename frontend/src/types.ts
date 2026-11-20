@@ -141,7 +141,10 @@ export interface VoiceprintName {
 
 export interface VoiceprintList {
   revision: number;
+  // 产生库内条目的声纹模型；与 current_model 不一致时条目视为旧模型残留。
   model: string;
+  // 当前 embedder 的模型标识，由后端按运行中的推理配置给出。
+  current_model: string;
   names: VoiceprintName[];
 }
 

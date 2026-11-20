@@ -27,9 +27,8 @@ export function useSpeakerNaming(deps: {
     label: string,
     name: string | null,
   ) => void;
-  refreshVoiceprints: () => Promise<void>;
 }): SpeakerNaming {
-  const { timelines, speakerNames, applySpeakerName, refreshVoiceprints } = deps;
+  const { timelines, speakerNames, applySpeakerName } = deps;
   const [ingestWarnings, setIngestWarnings] = useState<Record<string, string | null>>({});
   const [voiceprintBusy, setVoiceprintBusy] = useState<Record<string, boolean>>({});
 
@@ -85,9 +84,8 @@ export function useSpeakerNaming(deps: {
         }));
       }
       setVoiceprintBusy((prev) => ({ ...prev, [key]: false }));
-      refreshVoiceprints();
     },
-    [refreshVoiceprints, speakerNames, timelines, voiceprintBusy],
+    [speakerNames, timelines, voiceprintBusy],
   );
 
   return {

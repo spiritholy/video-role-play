@@ -10,7 +10,6 @@ import { useSubmitForm } from "./hooks/useSubmitForm";
 import { useTaskActions } from "./hooks/useTaskActions";
 import { useTimelineStore } from "./hooks/useTimelineStore";
 import { useVoiceprintCheck } from "./hooks/useVoiceprintCheck";
-import { useVoiceprintLibrary } from "./hooks/useVoiceprintLibrary";
 import { useWorkspaces } from "./hooks/useWorkspaces";
 import type { CheckActions, NamingActions, PlaybackApi } from "./types";
 
@@ -30,10 +29,6 @@ export default function App() {
     timelines: timelineStore.timelines,
     speakerNames: timelineStore.speakerNames,
     applySpeakerName: timelineStore.applySpeakerName,
-    refreshVoiceprints: polling.refreshVoiceprints,
-  });
-  const library = useVoiceprintLibrary({
-    refreshVoiceprints: polling.refreshVoiceprints,
   });
   const workspaceActions = useWorkspaces({ refresh: polling.refresh });
   const taskActions = useTaskActions({ refresh: polling.refresh });
@@ -61,7 +56,12 @@ export default function App() {
 
   return (
     <main className="app">
-      <h1>视频人声擦除</h1>
+      <header className="app-head">
+        <h1>视频人声擦除</h1>
+        <a className="nav-link" href="/voiceprints.html">
+          声纹库 ↗
+        </a>
+      </header>
 
       <SubmitForm {...submitForm} />
 
@@ -86,13 +86,10 @@ export default function App() {
       <WorkspacePanel
         workspaces={polling.workspaces}
         workspaceError={workspaceActions.workspaceError}
-        voiceprints={polling.voiceprints}
-        voiceprintError={library.voiceprintError}
         tasks={polling.tasks}
         handleResumeWorkspace={workspaceActions.handleResumeWorkspace}
         handleOpenWorkspace={workspaceActions.handleOpenWorkspace}
         handleDeleteWorkspace={workspaceActions.handleDeleteWorkspace}
-        onDeleteVoiceprint={library.handleDeleteVoiceprint}
       />
     </main>
   );

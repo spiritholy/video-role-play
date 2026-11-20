@@ -1,50 +1,66 @@
-/* 人物声纹库面板 */
-.voiceprint-panel {
-  background: #fff;
-  border: 1px solid #e5e6eb;
-  border-radius: 10px;
-  padding: 12px 14px;
-  margin-bottom: 12px;
-}
-
-.voiceprint-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: #1f2329;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
+/* 声纹库页：标题旁的人数、旧模型横幅、过滤框与条目清单。 */
 .voiceprint-meta {
+  margin-left: 10px;
   font-size: 12px;
   font-weight: 400;
   color: #86909c;
 }
 
 .voiceprint-hint {
-  margin: 6px 0 8px;
+  margin: 0 0 16px;
   font-size: 12px;
+  line-height: 1.6;
   color: #86909c;
+}
+
+.voiceprint-banner {
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border: 1px solid #e5c36b;
+  border-radius: 8px;
+  background: #fdf6e3;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #7a5b00;
+  word-break: break-all;
+}
+
+.voiceprint-filter {
+  display: block;
+  width: 100%;
+  margin-bottom: 12px;
+}
+
+.voiceprint-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .voiceprint-row {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 0;
-  border-top: 1px dashed #eef0f3;
-}
-
-.voiceprint-row:first-of-type {
-  border-top: none;
+  align-items: baseline;
+  gap: 4px 12px;
+  background: #fff;
+  border: 1px solid #e5e6eb;
+  border-radius: 10px;
+  padding: 10px 14px;
+  margin-bottom: 8px;
 }
 
 .voiceprint-name {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
   font-family: ui-monospace, "SF Mono", Consolas, monospace;
+}
+
+.voiceprint-stale {
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #fdecec;
+  color: #b3261e;
 }
 
 .voiceprint-count {
@@ -52,7 +68,8 @@
   color: #4b5960;
 }
 
-.voiceprint-source {
+.voiceprint-source,
+.voiceprint-updated {
   font-size: 12px;
   color: #86909c;
   word-break: break-all;
@@ -60,6 +77,6 @@
 
 .voiceprint-row button.delete {
   margin-left: auto;
+  color: #c62f2f;
+  border-color: #e5b3b3;
 }
-
-

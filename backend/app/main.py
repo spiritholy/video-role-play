@@ -990,10 +990,15 @@ def create_app(
 
     @app.get("/api/voiceprints")
     def get_voiceprints():
-        """声纹库列表：全局累积的人物声纹，供查看与清理误入库条目。"""
+        """声纹库列表：全局累积的人物声纹，供查看与清理误入库条目。
+
+        current_model 是当前 embedder 的模型标识：库 model 与它不一致时，
+        清单里的条目是旧模型残留，校验不会使用（界面据此标注）。
+        """
         return {
             "revision": voiceprints.revision(root),
             "model": voiceprints.read_library(root).get("model"),
+            "current_model": manager.inference.embedder.name,
             "names": voiceprints.list_names(root),
         }
 

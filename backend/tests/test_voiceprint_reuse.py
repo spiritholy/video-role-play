@@ -75,6 +75,8 @@ def test_显式入库_声纹库列表与删除端点(client, tmp_path):
     data = client.get("/api/voiceprints").json()
     assert data["revision"] == 0
     assert data["names"] == []
+    assert data["current_model"] == "canned-embedder"
+    assert data["model"] == ""
 
     rename(client, task["id"], "SPEAKER_00", "男主")
     store(client, task["id"], "SPEAKER_00")
@@ -82,6 +84,7 @@ def test_显式入库_声纹库列表与删除端点(client, tmp_path):
     data = client.get("/api/voiceprints").json()
     assert data["revision"] == 1
     assert data["model"] == "canned-embedder"
+    assert data["current_model"] == "canned-embedder"
     assert [(n["name"], n["vectors_count"]) for n in data["names"]] == [("男主", 2)]
 
     lib = voiceprints.read_library(tmp_path / "workspaces")

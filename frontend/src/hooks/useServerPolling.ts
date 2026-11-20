@@ -1,14 +1,13 @@
-// 1 秒轮询：任务列表、时间轴、样本转写、声纹校验状态、工作区与声纹库清单。
+// 1 秒轮询：任务列表、时间轴、样本转写、声纹校验状态与工作区清单。
+// 声纹库只在声纹库页按需拉取，不随任务轮询。
 // refresh 的身份必须稳定，否则定时器会被每次渲染重建。
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchTranscripts } from "../api/analysis";
 import { listTasks } from "../api/tasks";
-import { listVoiceprints } from "../api/voiceprints";
 import { listWorkspaces } from "../api/workspaces";
 import type {
   Task,
   TranscriptsOrError,
-  VoiceprintList,
   WorkspaceList,
 } from "../types";
 
@@ -16,10 +15,8 @@ export interface ServerPolling {
   tasks: Task[];
   transcripts: Record<string, TranscriptsOrError>;
   workspaces: WorkspaceList | null;
-  voiceprints: VoiceprintList | null;
   refresh: () => Promise<void>;
   refreshWorkspaces: () => Promise<void>;
-  refreshVoiceprints: () => Promise<void>;
 }
 
 export function useServerPolling(deps: {
@@ -29,7 +26,6 @@ export function useServerPolling(deps: {
   const { loadTimeline, syncCheckState } = deps;
   const [tasks, setTasks] = useState<Task[]>([]);
   const [workspaces, setWorkspaces] = useState<WorkspaceList | null>(null);
-  const [voiceprints, setVoiceprints] = useState<VoiceprintList | null>(null);
   const [transcripts, setTranscripts] = useState<Record<string, TranscriptsOrError>>({});
   const requestedTranscripts = useRef<Set<string>>(new Set());
 
@@ -56,15 +52,6 @@ export function useServerPolling(deps: {
     }
   }, []);
 
-  const refreshVoiceprints = useCallback(async () => {
-    const result = await listVoiceprints();
-    // 后端暂不可达时保留旧列表，下一轮重试
-    if (result.ok) {
-      const data = result.data;
-      setVoiceprints(data);
-    }
-  }, []);
-
   const refresh = useCallback(async () => {
     const result = await listTasks();
     // 后端暂不可达时保留旧列表，下一轮重试
@@ -76,8 +63,7 @@ export function useServerPolling(deps: {
       data.tasks.forEach(syncCheckState);
     }
     refreshWorkspaces();
-    refreshVoiceprints();
-  }, [loadTimeline, maybeFetchTranscripts, syncCheckState, refreshWorkspaces, refreshVoiceprints]);
+  }, [loadTimeline, maybeFetchTranscripts, syncCheckState, refreshWorkspaces]);
 
   useEffect(() => {
     refresh();
@@ -89,9 +75,7 @@ export function useServerPolling(deps: {
     tasks,
     transcripts,
     workspaces,
-    voiceprints,
     refresh,
     refreshWorkspaces,
-    refreshVoiceprints,
   };
 }
