@@ -36,7 +36,7 @@ export function VoiceprintCheckPanel({
       )}
       {check.state === "failed" && <p className="error-text">{check.error ?? "声纹校验失败"}</p>}
       {check.state === "cancelled" && <p className="timeline-hint">声纹校验已取消。</p>}
-      {check.state === "not_run" && <p className="timeline-hint">尚未校验。此操作只生成建议，不会直接修改时段。</p>}
+      {check.state === "not_run" && <p className="timeline-hint">尚未校验。命名建议会自动应用，合并/改派建议需逐条确认。</p>}
       {check.result?.status === "invalidated" && (
         <p className="correction-warning">声纹校验建议已作废：说话人分离已重新进行。</p>
       )}
@@ -49,9 +49,15 @@ export function VoiceprintCheckPanel({
               </span>
               <span>{suggestionText(s)}</span>
               <span className={`suggestion-state ${s.decision ?? "pending"}`}>
-                {s.decision === "accepted" ? "已接受" : s.decision === "ignored" ? "已忽略" : "待确认"}
+                {s.auto_applied
+                  ? "已自动命名"
+                  : s.decision === "accepted"
+                    ? "已接受"
+                    : s.decision === "ignored"
+                      ? "已忽略"
+                      : "待确认"}
               </span>
-              {check.result?.status === "invalidated" ? null : (
+              {check.result?.status === "invalidated" || s.auto_applied ? null : (
                 <span className="suggestion-actions">
                   <button
                     type="button"

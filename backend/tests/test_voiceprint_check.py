@@ -1,4 +1,4 @@
-"""按需声纹校验：不进分析阶段链，只产出并持久化待确认建议。"""
+"""按需声纹校验：命名建议自动应用，合并/改派产出并持久化待确认建议。"""
 
 import json
 from pathlib import Path
@@ -63,7 +63,7 @@ def test_新分析阶段链不含认人_库变动不触发重算(tmp_path):
         assert second["workspace_dir"] == first["workspace_dir"]
 
 
-def test_按需校验产出建议且不改生效时段(tmp_path):
+def test_按需校验自动应用命名_不改生效时段(tmp_path):
     embedder = CannedEmbedder(
         regions=[(0.0, 4.0, oh(1)), (5.0, 9.0, oh(1)), (10.0, 14.0, oh(0)), (15.0, 19.0, oh(2))],
         default=[0.0, 0.0, 0.0, 0.0],
@@ -94,30 +94,134 @@ def test_按需校验产出建议且不改生效时段(tmp_path):
         assert result["state"] == "completed"
         suggestions = result["result"]["suggestions"]
         types = {s["type"] for s in suggestions}
-        assert "reassign" in types
+        assert {"rename", "reassign"} <= types
+        rename = next(s for s in suggestions if s["type"] == "rename")
+        assert rename["label"] == "SPEAKER_00" and rename["name"] == "Rachel"
+        assert rename["decision"] == "accepted"
+        assert rename["auto_applied"] is True, "超阈值命名建议自动应用"
         reassign = next(s for s in suggestions if s["type"] == "reassign")
         assert reassign["from_label"] == "SPEAKER_00"
         assert reassign["to_label"] == "Ross"
         assert reassign["start"] == 10.0 and reassign["end"] == 14.0
+        assert reassign["decision"] == "pending", "改派仍需人工确认"
         assert check_path(task).is_file()
 
+        # 自动命名写校正层的 renames，不改任何时段归属
+        snapshot = json.loads(
+            (Path(task["workspace_dir"]) / "corrections.json").read_text(encoding="utf-8")
+        )
+        assert snapshot["version"] == 2
+        assert snapshot["renames"] == {"SPEAKER_00": "Rachel"}
+
         timeline_after = client.get(f"/api/tasks/{task['id']}/diarization").json()
-        assert timeline_after == timeline_before, "校验建议不得直接改变生效时段"
+        before_rows = [
+            (r["label"], r["speech_time"], r["segments"])
+            for r in timeline_before["speakers"]
+        ]
+        after_rows = [
+            (r["label"], r["speech_time"], r["segments"])
+            for r in timeline_after["speakers"]
+        ]
+        assert after_rows == before_rows, "校验不得改变生效时段归属"
+        assert next(
+            r for r in timeline_after["speakers"] if r["label"] == "SPEAKER_00"
+        )["name"] == "Rachel"
 
 
-def test_按需校验建议命名与合并(tmp_path):
+def test_校正快照已作废时命名建议不自动应用(tmp_path):
+    """作废的校正层不自动覆盖；命名建议保持待确认，交由用户先处理校正。"""
     turns = (
         SpeakerSegment("SPEAKER_00", 0.0, 4.0),
-        SpeakerSegment("SPEAKER_03", 5.0, 15.0),
+        SpeakerSegment("SPEAKER_00", 5.0, 9.0),
     )
     diarizer = CannedDiarizer(turns=turns)
-    video = make_video(tmp_path, "合并.mp4", duration=16)
+    video = make_video(tmp_path, "作废快照.mp4", duration=10)
+    root = tmp_path / "workspaces"
+
+    with make_client(
+        tmp_path, diarizer=diarizer, embedder=CannedEmbedder(regions=[(0.0, 9.0, oh(0))])
+    ) as client:
+        task = run_to_analysis(client, video)
+        add_library(root, "Ross", oh(0))
+        ws = Path(task["workspace_dir"])
+        snapshot = {
+            "version": 2,
+            "base_fingerprint": "0" * 64,
+            "segments": [{"speaker": "SPEAKER_00", "start": 0.0, "end": 9.0}],
+            "created_labels": [],
+            "renames": {},
+            "revision": 1,
+            "updated_at": "2025-01-01T00:00:00+00:00",
+        }
+        (ws / "corrections.json").write_text(
+            json.dumps(snapshot, ensure_ascii=False), encoding="utf-8"
+        )
+
+        resp = client.post(f"/api/tasks/{task['id']}/voiceprint-check")
+        assert resp.status_code == 200, resp.text
+        wait_for(
+            lambda: get_task(client, task["id"])["voiceprint_check"]["state"]
+            == "completed"
+        )
+
+        result = client.get(f"/api/tasks/{task['id']}/voiceprint-check").json()["result"]
+        rename = next(s for s in result["suggestions"] if s["type"] == "rename")
+        assert rename["decision"] == "pending"
+        assert "auto_applied" not in rename
+        assert json.loads((ws / "corrections.json").read_text(encoding="utf-8"))[
+            "base_fingerprint"
+        ] == "0" * 64, "已作废的校正快照不得被自动命名覆盖"
+
+
+def test_校验跳过过短时段_不被声纹模型拒绝(tmp_path):
+    """0.2 秒时段不进入抽声纹窗口：真实 pyannote 模型会在这种输入上崩溃。"""
+
+    class MinWindowEmbedder(CannedEmbedder):
+        def embed(self, wav, windows, on_progress):
+            assert all(end - start >= 0.3 for start, end in windows), (
+                "抽声纹窗口必须足够长"
+            )
+            return super().embed(wav, windows, on_progress)
+
+    turns = (
+        SpeakerSegment("SPEAKER_00", 0.0, 4.0),
+        SpeakerSegment("SPEAKER_00", 5.0, 9.0),
+        SpeakerSegment("SPEAKER_01", 10.0, 10.2),
+    )
+    diarizer = CannedDiarizer(turns=turns)
+    video = make_video(tmp_path, "短段.mp4", duration=12)
     root = tmp_path / "workspaces"
 
     with make_client(
         tmp_path,
         diarizer=diarizer,
-        embedder=CannedEmbedder(regions=[(0.0, 15.0, oh(0))]),
+        embedder=MinWindowEmbedder(regions=[(0.0, 9.0, oh(0))]),
+    ) as client:
+        task = run_to_analysis(client, video)
+        add_library(root, "Ross", oh(0))
+        resp = client.post(f"/api/tasks/{task['id']}/voiceprint-check")
+        assert resp.status_code == 200, resp.text
+        wait_for(
+            lambda: get_task(client, task["id"])["voiceprint_check"]["state"]
+            == "completed"
+        )
+
+
+def test_按需校验建议命名与合并(tmp_path):
+    turns = (
+        SpeakerSegment("SPEAKER_00", 0.0, 4.0),
+        SpeakerSegment("SPEAKER_00", 5.0, 9.0),
+        SpeakerSegment("SPEAKER_03", 10.0, 16.0),
+        SpeakerSegment("SPEAKER_03", 17.0, 27.0),
+    )
+    diarizer = CannedDiarizer(turns=turns)
+    video = make_video(tmp_path, "合并.mp4", duration=28)
+    root = tmp_path / "workspaces"
+
+    with make_client(
+        tmp_path,
+        diarizer=diarizer,
+        embedder=CannedEmbedder(regions=[(0.0, 27.0, oh(0))]),
     ) as client:
         task = run_to_analysis(client, video)
         add_library(root, "Ross", oh(0))

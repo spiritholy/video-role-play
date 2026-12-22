@@ -3,7 +3,8 @@
 纯函数模块：不碰 ML 推理与文件系统。管线负责抽声纹（经推理注入容器的
 embedder，一律使用 人声轨 避开背景音乐污染），本模块只做向量比较与时段
 建议。算法（spec #9）：每簇取最多 5 个最长时段抽声纹求质心，与库做余弦
-相似度 ≥ 匹配阈值才建议命名；同名多簇建议合并到说话时长最长的规范标签；
+相似度达到匹配阈值、领先第二名足够幅度且簇本身有足够证据（至少 2 个窗口、
+总时长 ≥ 5 秒）才建议命名；同名多簇建议合并到说话时长最长的规范标签；
 对 ≥ 2 秒的时段做逐段验证，若某库名字相似度 ≥ 验证阈值且领先当前归属超过
 margin，则建议改派回该名字。函数只描述建议，不修改任何生效数据。
 """
@@ -21,10 +22,25 @@ from .inference import SpeakerSegment
 MAX_SEGMENTS_PER_CLUSTER = 5
 # 抽声纹窗口：时段中间 4 秒（时段不足则整段，spec #9）
 EMBED_WINDOW_SECONDS = 4.0
+# 抽声纹窗口的最小时长：pyannote/embedding 的 SincNet 卷积链要求约
+# 0.3 秒以上输入（不足会报 kernel size > input size），这里留安全余量；
+# 更短的时段本就抽不出可靠声纹，直接跳过。
+MIN_EMBED_SECONDS = 0.5
+# 时长为 0.1 秒刻度写回浮点后可能有舍入误差，比较时留容差。
+_DURATION_TOLERANCE = 1e-6
 # 逐段验证只针对长时段：短段易混、收益低（spec：≥ 2 秒才验证）
 VERIFY_MIN_SECONDS = 2.0
-# 匹配阈值：簇质心与库名字相似度达到才自动命名
-MATCH_THRESHOLD = 0.80
+# 匹配阈值：簇质心与库名字相似度达到才建议命名。实测跨作品同人簇质心
+# 相似度多在 0.60~0.68，不同人最高约 0.28；0.80 只能命中同场景录音，
+# 会让跨视频复用形同虚设。
+MATCH_THRESHOLD = 0.50
+# 命名领先幅度：最佳名字须领先第二名超过该 margin，防止库内两个相近
+# 名字在阈值附近抖动误命名。
+MATCH_MARGIN = 0.10
+# 命名建议的最低证据门槛：至少 2 个声纹窗口且该簇总时长 ≥ 5 秒。
+# 单窗口或过短簇的质心噪声大，宁可不建议，交由人工命名。
+MIN_NAME_CLUSTER_WINDOWS = 2
+MIN_NAME_CLUSTER_SECONDS = 5.0
 # 验证阈值：单段与库名字相似度达到才考虑重指派
 VERIFY_THRESHOLD = 0.85
 # 重指派领先幅度：候选名字须领先当前归属超过该 margin，防抖动
@@ -76,8 +92,10 @@ class RecognitionPlan:
 def plan_embeddings(segments: Sequence[SpeakerSegment]) -> RecognitionPlan:
     """规划抽声纹窗口：每簇最多 5 个最长时段取中间窗口 + 全片 ≥2 秒时段。
 
-    验证窗口按输入时段的下标记录，调用方（管线）负责把窗口向量按原窗口
-    键映射回来；窗口去重是调用方的事，纯函数不关心重复。
+    簇级窗口跳过不足 MIN_EMBED_SECONDS 的时段（声纹模型无法处理）；
+    该簇若没有合格时段则没有簇质心，只是不产出命名建议，不影响校验
+    其他说话人。验证窗口按输入时段的下标记录，调用方（管线）负责把
+    窗口向量按原窗口键映射回来；窗口去重是调用方的事，纯函数不关心重复。
     """
     by_speaker: dict[str, list[SpeakerSegment]] = defaultdict(list)
     for s in segments:
@@ -85,7 +103,12 @@ def plan_embeddings(segments: Sequence[SpeakerSegment]) -> RecognitionPlan:
     cluster: list[tuple[str, tuple[float, float]]] = []
     for label in sorted(by_speaker):
         turns = sorted(
-            by_speaker[label], key=lambda s: -(s.end - s.start)
+            (
+                s
+                for s in by_speaker[label]
+                if s.end - s.start >= MIN_EMBED_SECONDS - _DURATION_TOLERANCE
+            ),
+            key=lambda s: -(s.end - s.start),
         )[:MAX_SEGMENTS_PER_CLUSTER]
         cluster.extend((label, middle_window(s)) for s in turns)
     verify: list[tuple[int, tuple[float, float]]] = []
@@ -142,17 +165,30 @@ def apply_recognition(
         label: centroid(vs) for label, vs in cluster_pool.items()
     }
 
-    # 第 1 步：每簇匹配库名字（≥ 匹配阈值才命名；匹配不上保持未知名）
-    matched: dict[str, tuple[str, float]] = {}
-    for label, cv in cluster_centroids.items():
-        best = _best_match(cv, name_centroids)
-        if best is not None and best[1] >= MATCH_THRESHOLD:
-            matched[label] = best
-
-    # 第 2 步：同名多簇合并到说话时长最长的规范标签
     speech_time: dict[str, float] = defaultdict(float)
     for s in segments:
         speech_time[s.speaker] += s.end - s.start
+
+    # 第 1 步：每簇匹配库名字。阈值、领先幅度、最短证据三项均达标才
+    # 命名；匹配不上保持未知名。最短证据门槛避免单窗口/过短簇的低置信
+    # 建议：这类簇的质心噪声比跨场景声纹差异还大。
+    matched: dict[str, tuple[str, float]] = {}
+    for label, cv in cluster_centroids.items():
+        if len(cluster_pool[label]) < MIN_NAME_CLUSTER_WINDOWS:
+            continue
+        if speech_time[label] < MIN_NAME_CLUSTER_SECONDS - _DURATION_TOLERANCE:
+            continue
+        best = _best_match_with_runner_up(cv, name_centroids)
+        if best is None:
+            continue
+        name, sim, runner_up = best
+        if sim < MATCH_THRESHOLD:
+            continue
+        if sim - runner_up < MATCH_MARGIN:
+            continue
+        matched[label] = (name, sim)
+
+    # 第 2 步：同名多簇合并到说话时长最长的规范标签
     name_groups: dict[str, list[str]] = defaultdict(list)
     for label, (name, _sim) in matched.items():
         name_groups[name].append(label)
@@ -245,3 +281,25 @@ def _best_match(
         if best is None or sim > best[1]:
             best = (name, sim)
     return best
+
+
+def _best_match_with_runner_up(
+    vector: Sequence[float], name_centroids: dict[str, list[float]]
+) -> tuple[str, float, float] | None:
+    """返回 (最佳名字, 最佳相似度, 第二高相似度)；空库返回 None。
+
+    只有单个名字时第二名按 0.0 处理：没有竞争对象，领先幅度不被惩罚。
+    """
+    best: tuple[str, float] | None = None
+    runner_up = 0.0
+    for name, nc in name_centroids.items():
+        sim = cosine_similarity(vector, nc)
+        if best is None or sim > best[1]:
+            if best is not None:
+                runner_up = best[1]
+            best = (name, sim)
+        elif sim > runner_up:
+            runner_up = sim
+    if best is None:
+        return None
+    return best[0], best[1], runner_up

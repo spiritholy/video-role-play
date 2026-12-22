@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { effectiveCheck, suggestionText } from "./voiceprint";
+import {
+  effectiveCheck,
+  shouldSyncCheck,
+  suggestionText,
+} from "./voiceprint";
 import type { Task, VoiceprintCheckState, VoiceprintSuggestion } from "../types";
 
 const check = (
@@ -68,6 +72,20 @@ describe("suggestionText", () => {
         similarity: 0.5,
       }),
     ).toBe("建议把 1.2s–5.6s 从 SPEAKER_00 改派给「小刚」 · 相似度 50%");
+  });
+});
+
+describe("shouldSyncCheck", () => {
+  it("运行中每轮都要同步进度", () => {
+    expect(shouldSyncCheck(true, undefined)).toBe(true);
+    expect(shouldSyncCheck(true, "active")).toBe(true);
+    expect(shouldSyncCheck(true, "terminal")).toBe(true);
+  });
+
+  it("终态只同步一次，之后不再重复请求", () => {
+    expect(shouldSyncCheck(false, undefined)).toBe(true);
+    expect(shouldSyncCheck(false, "active")).toBe(true);
+    expect(shouldSyncCheck(false, "terminal")).toBe(false);
   });
 });
 

@@ -12,6 +12,16 @@ export function effectiveCheck(
   return running ? task.voiceprint_check! : checkStates[task.id] ?? null;
 }
 
+export type CheckSyncPhase = "active" | "terminal";
+
+/** 是否需要同步校验状态：运行中每轮同步进度，终态只同步一次。 */
+export function shouldSyncCheck(
+  active: boolean,
+  phase: CheckSyncPhase | undefined,
+): boolean {
+  return active || phase !== "terminal";
+}
+
 export function suggestionText(s: VoiceprintSuggestion): string {
   const pct = (v?: number) => (v == null ? "" : ` · 相似度 ${Math.round(v * 100)}%`);
   if (s.type === "rename") return `建议把 ${s.label} 命名为「${s.name}」${pct(s.similarity)}`;

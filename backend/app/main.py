@@ -725,7 +725,7 @@ def create_app(
 
     @app.post("/api/tasks/{task_id}/voiceprint-check")
     def start_voiceprint_check(task_id: str):
-        """显式触发声纹库校验：按需运行，只产出待确认建议。"""
+        """显式触发声纹库校验：命名建议自动应用，其余只产出待确认建议。"""
         task = _require_task(manager, task_id)
         if task.state in (TaskState.QUEUED, TaskState.RUNNING):
             raise HTTPException(status_code=409, detail="任务正在排队或运行中，无法校验")

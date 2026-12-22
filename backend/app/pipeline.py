@@ -9,7 +9,8 @@ pyannote / Whisper、测试注入 canned 输出；工作区阶段清单为断点
 阶段跳过一律以工作区清单为准（workspace.done_stages：清单标记完成且产物
 文件齐全）：任务中断/取消/失败后重跑从断点阶段继续，同一源视频的新任务
 直接复用四个分析阶段的产物。声纹校验不在自动阶段链里：旧认人产物保留在
-磁盘，但不再作为生效层读取；校验只产出待确认建议。
+磁盘，但不再作为生效层读取；校验的命名建议超过阈值时自动并入校正层，
+合并/改派仍只产出待确认建议。
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ from pathlib import Path
 import threading
 from typing import Iterable
 
-from . import corrections, recognition, timegrid, voiceprints, workspace
+from . import corrections, migration, recognition, timegrid, voiceprints, workspace
 from .inference import DiarizationResult, Inference, SeparationStems, SpeakerSegment
 from .media import TaskCancelled, TaskError, audio_tracks, ffprobe_json, run_ffmpeg
 from .models import STAGE_DEFS, StageStatus, now_iso
@@ -448,10 +449,11 @@ def run_voiceprint_check(
     cancel_event: threading.Event,
     on_progress=lambda _fraction: None,
 ) -> dict:
-    """按需声纹校验：在当前生效时段上产出建议，不改任何生效数据。
+    """按需声纹校验：命名建议自动应用，其余建议待用户确认。
 
     生效时段由统一解析器读取：人工校正优先，旧认人产物不参与生效层。
-    建议随工作区持久化为待确认状态。
+    命名建议达到阈值后自动写入校正层（不改时段归属）；合并/改派建议
+    随工作区持久化为待确认状态。
     """
     ws = Path(task.workspace_dir)
     manifest = workspace.read_manifest(ws) or {}
@@ -472,11 +474,17 @@ def run_voiceprint_check(
     on_progress(0.1)
     plan = plan_embeddings(segments)
     windows = _unique_windows(plan)
+
+    def on_embed_progress(fraction: float) -> None:
+        # 抽声纹占 0.1 → 0.9 的区间；模型按窗口回调 0..1，折算后进度不回退
+        on_progress(0.1 + 0.8 * max(0.0, min(1.0, float(fraction))))
+        _check_cancelled(cancel_event)
+
     try:
         vectors = inference.embedder.embed(
             _vocal_track(ws, manifest),
             windows,
-            lambda fraction: (on_progress(fraction), _check_cancelled(cancel_event)),
+            on_embed_progress,
         )
     except TaskCancelled:
         raise
@@ -491,12 +499,20 @@ def run_voiceprint_check(
         int(library.get("revision") or 0),
     )
     on_progress(0.9)
-    data = _load_diarization_data(ws)
+    raw = _load_diarization_data(ws)
     base_fingerprint = corrections.diarization_fingerprint(
-        data.get("segments", []),
-        requested_num_speakers=data.get("requested_num_speakers"),
-        num_speakers=data.get("num_speakers"),
-        model=data.get("model"),
+        raw.get("segments", []),
+        requested_num_speakers=raw.get("requested_num_speakers"),
+        num_speakers=raw.get("num_speakers"),
+        model=raw.get("model"),
+    )
+    suggestions = [
+        {**suggestion, "decision": "pending"}
+        for suggestion in result.suggestions
+    ]
+    _check_cancelled(cancel_event)
+    suggestions = _apply_rename_suggestions(
+        ws, raw.get("segments", []), base_fingerprint, suggestions
     )
     data = {
         "version": 1,
@@ -505,10 +521,7 @@ def run_voiceprint_check(
         "revision": int(library.get("revision") or 0),
         "used_library": result.used_library,
         "base_fingerprint": base_fingerprint,
-        "suggestions": [
-            {**suggestion, "decision": "pending"}
-            for suggestion in result.suggestions
-        ],
+        "suggestions": suggestions,
     }
     out_dir = ws / VOICEPRINT_CHECK_DIR
     out_dir.mkdir(exist_ok=True)
@@ -518,6 +531,51 @@ def run_voiceprint_check(
     tmp.replace(artifact)
     on_progress(1.0)
     return data
+
+
+def _apply_rename_suggestions(
+    ws: Path,
+    raw_segments: list[dict],
+    base_fingerprint: str,
+    suggestions: list[dict],
+) -> list[dict]:
+    """把已达阈值的命名建议直接并入校正层。
+
+    命名只改变显示名、不改时段归属，且人工命名优先，误命名可再改回；
+    合并/改派会改变时段结构，仍只产出待确认建议。校正快照已作废或
+    尚待迁移时不自动写入，避免覆盖用户尚未处理的校正。
+    """
+    snapshot = corrections.read_corrections(ws)
+    state = corrections.snapshot_state(raw_segments, snapshot, base_fingerprint)
+    if state not in ("none", "active"):
+        return suggestions
+    if state == "none" and migration.workspace_needs_migration(ws):
+        return suggestions
+
+    changed = False
+    applied: list[dict] = []
+    for suggestion in suggestions:
+        item = dict(suggestion)
+        if item.get("type") == "rename":
+            try:
+                snapshot = corrections.apply_voiceprint_rename(
+                    raw_segments,
+                    snapshot,
+                    str(item.get("label") or ""),
+                    str(item.get("name") or ""),
+                    base_fingerprint,
+                )
+            except ValueError:
+                # 建议对应的人在检查期间被编辑掉等：保持待确认，不阻断校验。
+                pass
+            else:
+                item["decision"] = "accepted"
+                item["auto_applied"] = True
+                changed = True
+        applied.append(item)
+    if changed and snapshot is not None:
+        corrections.write_corrections(ws, snapshot)
+    return applied
 
 
 def _unique_windows(plan) -> list[tuple[float, float]]:

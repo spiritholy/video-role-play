@@ -96,30 +96,28 @@ def test_接受改派建议进校正快照_忽略建议只标记(tmp_path):
         assert "SPEAKER_00" in {s["speaker"] for s in transcripts["samples"]}
 
 
-def test_接受命名与合并建议_状态随工作区持久化(tmp_path):
+def test_自动命名与接受合并建议_状态随工作区持久化(tmp_path):
     turns = (
         SpeakerSegment("SPEAKER_00", 0.0, 4.0),
-        SpeakerSegment("SPEAKER_03", 5.0, 15.0),
+        SpeakerSegment("SPEAKER_00", 5.0, 9.0),
+        SpeakerSegment("SPEAKER_03", 10.0, 16.0),
+        SpeakerSegment("SPEAKER_03", 17.0, 27.0),
     )
     diarizer = CannedDiarizer(turns=turns)
-    video = make_video(tmp_path, "持久.mp4", duration=16)
+    video = make_video(tmp_path, "持久.mp4", duration=28)
     root = tmp_path / "workspaces"
 
     with make_client(
-        tmp_path, diarizer=diarizer, embedder=CannedEmbedder(regions=[(0.0, 15.0, oh(0))])
+        tmp_path, diarizer=diarizer, embedder=CannedEmbedder(regions=[(0.0, 27.0, oh(0))])
     ) as client:
         task = run_to_analysis(client, video)
         add_library(root, "Ross", oh(0))
         suggestions = wait_for_check(client, task["id"])
-        rename_index = next(
-            i for i, s in enumerate(suggestions)
-            if s["type"] == "rename" and s["label"] == "SPEAKER_00"
-        )
+        rename = next(s for s in suggestions if s["type"] == "rename")
+        assert rename["decision"] == "accepted"
+        assert rename["auto_applied"] is True
+        assert {s["name"] for s in suggestions if s["type"] == "rename"} == {"Ross"}
         merge_index = next(i for i, s in enumerate(suggestions) if s["type"] == "merge")
-
-        resp = decision(client, task["id"], rename_index, "accept")
-        assert resp.status_code == 200, resp.text
-        assert resp.json()["timeline"]["correction"]["state"] == "active"
 
         resp = decision(client, task["id"], merge_index, "accept")
         assert resp.status_code == 200, resp.text
@@ -127,16 +125,16 @@ def test_接受命名与合并建议_状态随工作区持久化(tmp_path):
         assert [s["label"] for s in timeline["speakers"]] == ["SPEAKER_03"]
         check = client.get(f"/api/tasks/{task['id']}/voiceprint-check").json()
         decisions = [s["decision"] for s in check["result"]["suggestions"]]
-        assert decisions.count("accepted") == 2
+        assert decisions.count("accepted") == 3, "两个命名自动应用，合并人工接受"
 
     with make_client(
-        tmp_path, diarizer=diarizer, embedder=CannedEmbedder(regions=[(0.0, 15.0, oh(0))])
+        tmp_path, diarizer=diarizer, embedder=CannedEmbedder(regions=[(0.0, 27.0, oh(0))])
     ) as client:
         second = run_to_analysis(client, video)
         check = client.get(f"/api/tasks/{second['id']}/voiceprint-check").json()
         assert check["state"] == "completed"
         decisions = [s["decision"] for s in check["result"]["suggestions"]]
-        assert decisions.count("accepted") == 2
+        assert decisions.count("accepted") == 3
         timeline = client.get(f"/api/tasks/{second['id']}/diarization").json()
         assert [s["label"] for s in timeline["speakers"]] == ["SPEAKER_03"]
 
@@ -144,14 +142,16 @@ def test_接受命名与合并建议_状态随工作区持久化(tmp_path):
 def test_重新说话人分离后建议状态保留但作废(tmp_path):
     turns = (
         SpeakerSegment("SPEAKER_00", 0.0, 4.0),
-        SpeakerSegment("SPEAKER_03", 5.0, 15.0),
+        SpeakerSegment("SPEAKER_00", 5.0, 9.0),
+        SpeakerSegment("SPEAKER_03", 10.0, 16.0),
+        SpeakerSegment("SPEAKER_03", 17.0, 27.0),
     )
     diarizer = CannedDiarizer(turns=turns)
-    video = make_video(tmp_path, "作废.mp4", duration=16)
+    video = make_video(tmp_path, "作废.mp4", duration=28)
     root = tmp_path / "workspaces"
 
     with make_client(
-        tmp_path, diarizer=diarizer, embedder=CannedEmbedder(regions=[(0.0, 15.0, oh(0))])
+        tmp_path, diarizer=diarizer, embedder=CannedEmbedder(regions=[(0.0, 27.0, oh(0))])
     ) as client:
         task = run_to_analysis(client, video)
         add_library(root, "Ross", oh(0))
@@ -160,7 +160,7 @@ def test_重新说话人分离后建议状态保留但作废(tmp_path):
         assert decision(client, task["id"], merge_index, "ignore").status_code == 200
 
     with make_client(
-        tmp_path, diarizer=diarizer, embedder=CannedEmbedder(regions=[(0.0, 15.0, oh(0))])
+        tmp_path, diarizer=diarizer, embedder=CannedEmbedder(regions=[(0.0, 27.0, oh(0))])
     ) as client:
         second = run_to_analysis(client, video, num_speakers=4)
         check = client.get(f"/api/tasks/{second['id']}/voiceprint-check").json()

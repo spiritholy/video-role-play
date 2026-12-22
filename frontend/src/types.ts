@@ -109,6 +109,8 @@ export interface CorrectionSaveBody {
 export interface VoiceprintSuggestion {
   type: "rename" | "merge" | "reassign";
   decision?: "pending" | "accepted" | "ignored";
+  /** 命名建议达到阈值后由后端自动应用；其余建议仍待用户确认。 */
+  auto_applied?: boolean;
   label?: string;
   name?: string;
   similarity?: number;
